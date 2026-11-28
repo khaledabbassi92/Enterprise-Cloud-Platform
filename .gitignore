@@ -1,0 +1,20 @@
+
+# Secrets
+.env
+*.pem
+*.key
+
+# Terraform working files
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+
+# Keep .terraform.lock.hcl tracked for reproducible provider versions
+
+# IDE and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
