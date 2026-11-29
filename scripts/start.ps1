@@ -1,37 +1,21 @@
-
 $ErrorActionPreference = "Stop"
-
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 
 Write-Host "Starting Enterprise Cloud Platform..." -ForegroundColor Cyan
+docker compose up -d localstack
+if ($LASTEXITCODE -ne 0) { throw "Failed to start LocalStack." }
 
-docker compose up -d
+python scripts/wait_for_localstack.py
+if ($LASTEXITCODE -ne 0) { throw "LocalStack health check failed." }
 
-if ($LASTEXITCODE -ne 0) {
-    throw "Docker Compose startup failed."
-}
+terraform -chdir=infrastructure/terraform init -input=false
+if ($LASTEXITCODE -ne 0) { throw "Terraform init failed." }
 
-Write-Host "Waiting for LocalStack..."
+terraform -chdir=infrastructure/terraform apply -auto-approve -input=false
+if ($LASTEXITCODE -ne 0) { throw "Terraform apply failed." }
 
-$ready = $false
+docker compose up -d --build api
+if ($LASTEXITCODE -ne 0) { throw "API startup failed." }
 
-for ($i = 0; $i -lt 30; $i++) {
-    try {
-        $health = Invoke-RestMethod `
-            -Uri "http://localhost:4566/_localstack/health" `
-            -TimeoutSec 3
-
-        $ready = $true
-        break
-    }
-    catch {
-        Start-Sleep -Seconds 3
-    }
-}
-
-if (-not $ready) {
-    throw "LocalStack failed health check. Run docker compose logs localstack."
-}
-
-Write-Host "LocalStack is healthy." -ForegroundColor Green
+Write-Host "Platform started. API: http://localhost:8000/docs" -ForegroundColor Green

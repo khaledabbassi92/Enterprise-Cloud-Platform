@@ -1,19 +1,24 @@
-
-# Secrets
+# Secrets and local environment
 .env
 *.pem
 *.key
 
-# Terraform working files
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+
+# Terraform
 **/.terraform/*
 *.tfstate
 *.tfstate.*
 crash.log
 crash.*.log
+*.tfplan
 
-# Keep .terraform.lock.hcl tracked for reproducible provider versions
-
-# IDE and OS
+# Local tooling
 .vscode/
 .idea/
 .DS_Store
