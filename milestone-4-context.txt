@@ -1,0 +1,576 @@
+﻿=== PROJECT TREE ===
+Folder PATH listing
+Volume serial number is 9C1C-4C86
+C:.
+|   .env
+|   .env.example
+|   .gitignore
+|   README.md
+|   
++---.github
+|   \---workflows
+|           ci.yml
+|           
++---.pytest_cache
+|   |   .gitignore
+|   |   CACHEDIR.TAG
+|   |   README.md
+|   |   
+|   \---v
+|       \---cache
+|               lastfailed
+|               nodeids
+|               
++---automation
+|   +---github-workflows
+|   |       .gitkeep
+|   |       README.md
+|   |       
+|   \---scripts
+|           .gitkeep
+|           start.ps1
+|           stop.ps1
+|           validate-foundation.ps1
+|           wait-for-localstack.ps1
+|           
++---docs
+|   +---architecture
+|   |       .gitkeep
+|   |       
+|   +---diagrams
+|   |       .gitkeep
+|   |       
+|   \---report
+|       |   README.md
+|       |   
+|       +---appendices
+|       |       .gitkeep
+|       |       
+|       +---chapters
+|       |       .gitkeep
+|       |       
+|       \---figures
+|               .gitkeep
+|               
++---evidence
+|       README.md
+|       
++---infrastructure
+|   +---docker
+|   |       .gitkeep
+|   |       compose.yaml
+|   |       
+|   +---localstack
+|   |       .gitkeep
+|   |       
+|   \---terraform
+|       |   .gitkeep
+|       |   .terraform.lock.hcl
+|       |   main.tf
+|       |   outputs.tf
+|       |   provider.tf
+|       |   terraform.tfstate
+|       |   terraform.tfvars.example
+|       |   variables.tf
+|       |   versions.tf
+|       |   
+|       \---.terraform
+|           \---providers
+|               \---registry.terraform.io
+|                   \---hashicorp
+|                       \---aws
+|                           \---5.100.0
+|                               \---windows_amd64
+|                                       LICENSE.txt
+|                                       terraform-provider-aws_v5.100.0_x5.exe
+|                                       
++---kubernetes
+|   |   .gitkeep
+|   |   
+|   +---cluster
+|   |       kind-config.yaml
+|   |       namespace.yaml
+|   |       README.md
+|   |       
+|   +---namespaces
+|   |       .gitkeep
+|   |       limit-range.yaml
+|   |       resource-quota.yaml
+|   |       
+|   +---networking
+|   |       .gitkeep
+|   |       
+|   +---policies
+|   |       .gitkeep
+|   |       
+|   +---storage
+|   |       .gitkeep
+|   |       
+|   \---workloads
+|           .gitkeep
+|           
++---monitoring
+|   +---grafana
+|   |   +---dashboards
+|   |   |       .gitkeep
+|   |   |       
+|   |   \---provisioning
+|   |       +---dashboards
+|   |       |       .gitkeep
+|   |       |       
+|   |       \---datasources
+|   |               .gitkeep
+|   |               
+|   +---loki
+|   |       .gitkeep
+|   |       
+|   \---prometheus
+|           .gitkeep
+|           
++---platform
+|   +---api
+|   |   |   api-deployment.yaml
+|   |   |   api.yaml
+|   |   |   Dockerfile
+|   |   |   requirements.txt
+|   |   |   
+|   |   +---app
+|   |   |   |   .gitkeep
+|   |   |   |   main.py
+|   |   |   |   __init__.py
+|   |   |   |   
+|   |   |   \---__pycache__
+|   |   |           main.cpython-314.pyc
+|   |   |           __init__.cpython-314.pyc
+|   |   |           
+|   |   \---tests
+|   |       |   .gitkeep
+|   |       |   test_api.py
+|   |       |   
+|   |       \---__pycache__
+|   |               test_api.cpython-314-pytest-9.0.2.pyc
+|   |               
+|   +---gateway
+|   |       .gitkeep
+|   |       gateway.yaml
+|   |       nginx.conf
+|   |       
+|   +---postgresql
+|   |       .gitkeep
+|   |       postgres.yaml
+|   |       
+|   \---redis
+|           .gitkeep
+|           redis.yaml
+|           
++---security
+|   +---keycloak
+|   |       .gitkeep
+|   |       
+|   +---openbao
+|   |       .gitkeep
+|   |       
+|   \---policies
+|           .gitkeep
+|           
+\---tests
+    +---integration
+    |       .gitkeep
+    |       
+    +---reliability
+    |       .gitkeep
+    |       
+    +---security
+    |       .gitkeep
+    |       
+    \---unit
+        |   .gitkeep
+        |   test_project_layout.py
+        |   
+        \---__pycache__
+                test_project_layout.cpython-314-pytest-9.0.2.pyc
+                
+
+
+=== platform/api/app/main.py ===
+
+import json
+import os
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+import psycopg
+import redis
+from fastapi import FastAPI, HTTPException, status
+from pydantic import BaseModel, Field
+from psycopg.rows import dict_row
+
+
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "postgresql://platform:local-dev-password@localhost:5432/platform",
+)
+
+REDIS_URL = os.getenv(
+    "REDIS_URL",
+    "redis://localhost:6379/0",
+)
+
+cache = redis.Redis.from_url(
+    REDIS_URL,
+    decode_responses=True,
+    socket_connect_timeout=2,
+    socket_timeout=2,
+)
+
+CACHE_KEY = "platform:items"
+CACHE_TTL = 30
+
+
+def initialize_database() -> None:
+    with psycopg.connect(DATABASE_URL, connect_timeout=5) as connection:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS items (
+                id BIGSERIAL PRIMARY KEY,
+                name VARCHAR(120) NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """
+        )
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    if os.getenv("APP_ENV") != "test":
+        initialize_database()
+
+    yield
+    cache.close()
+
+
+app = FastAPI(
+    title="Enterprise Platform API",
+    description="Core application API for the Enterprise Cloud Platform.",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+
+class ItemCreate(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=120)]
+    description: Annotated[str, Field(max_length=2000)] = ""
+
+
+@app.get("/")
+def root():
+    return {
+        "name": "Enterprise Platform API",
+        "version": "0.1.0",
+        "status": "running",
+    }
+
+
+@app.get("/health/live")
+def liveness():
+    return {"status": "alive"}
+
+
+@app.get("/health/ready")
+def readiness():
+    try:
+        with psycopg.connect(DATABASE_URL, connect_timeout=2) as connection:
+            connection.execute("SELECT 1")
+
+        cache.ping()
+
+        return {
+            "status": "ready",
+            "database": "connected",
+            "redis": "connected",
+        }
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Application dependencies are unavailable",
+        ) from exc
+
+
+@app.get("/api/v1/items")
+def list_items():
+    try:
+        cached = cache.get(CACHE_KEY)
+
+        if cached is not None:
+            return {
+                "items": json.loads(cached),
+                "source": "redis",
+            }
+
+        with psycopg.connect(
+            DATABASE_URL,
+            connect_timeout=5,
+            row_factory=dict_row,
+        ) as connection:
+            rows = connection.execute(
+                """
+                SELECT id, name, description, created_at
+                FROM items
+                ORDER BY id
+                """
+            ).fetchall()
+
+        items = [
+            {
+                **item,
+                "created_at": item["created_at"].isoformat(),
+            }
+            for item in rows
+        ]
+
+        cache.setex(
+            CACHE_KEY,
+            CACHE_TTL,
+            json.dumps(items),
+        )
+
+        return {
+            "items": items,
+            "source": "postgresql",
+        }
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to retrieve items",
+        ) from exc
+
+
+@app.post(
+    "/api/v1/items",
+    status_code=status.HTTP_201_CREATED,
+)
+def create_item(item: ItemCreate):
+    try:
+        with psycopg.connect(
+            DATABASE_URL,
+            connect_timeout=5,
+            row_factory=dict_row,
+        ) as connection:
+            created = connection.execute(
+                """
+                INSERT INTO items (name, description)
+                VALUES (%s, %s)
+                RETURNING id, name, description, created_at
+                """,
+                (item.name, item.description),
+            ).fetchone()
+
+        cache.delete(CACHE_KEY)
+
+        return {
+            **created,
+            "created_at": created["created_at"].isoformat(),
+        }
+
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to create item",
+        ) from exc
+
+
+=== platform/api/requirements.txt ===
+
+fastapi==0.128.0
+uvicorn[standard]==0.40.0
+psycopg[binary]==3.3.2
+redis==7.1.0
+pytest==9.0.2
+httpx==0.28.1
+
+
+=== platform/api/Dockerfile ===
+
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+RUN groupadd --system app && \
+    useradd --system --gid app app
+
+COPY requirements.txt .
+
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY app/ ./app/
+
+USER app
+
+EXPOSE 8000
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+
+
+=== KUBERNETES MANIFESTS ===
+
+=== C:\Users\khaled\Desktop\projects\enterprise cloud platform\kubernetes\cluster\kind-config.yaml ===
+
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+
+name: enterprise-platform
+
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - containerPort: 30080
+        hostPort: 8080
+        protocol: TCP
+      - containerPort: 30443
+        hostPort: 8443
+        protocol: TCP
+
+  - role: worker
+
+  - role: worker
+
+
+=== C:\Users\khaled\Desktop\projects\enterprise cloud platform\kubernetes\cluster\namespace.yaml ===
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform
+  labels:
+    app.kubernetes.io/part-of: enterprise-platform
+    environment: local
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: security
+  labels:
+    app.kubernetes.io/part-of: enterprise-platform
+    environment: local
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    app.kubernetes.io/part-of: enterprise-platform
+    environment: local
+
+
+=== C:\Users\khaled\Desktop\projects\enterprise cloud platform\kubernetes\namespaces\limit-range.yaml ===
+
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: platform-limits
+  namespace: platform
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: 500m
+        memory: 512Mi
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      max:
+        cpu: "1"
+        memory: 1Gi
+      min:
+        cpu: 50m
+        memory: 64Mi
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: security-limits
+  namespace: security
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: 500m
+        memory: 512Mi
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      max:
+        cpu: "1"
+        memory: 1Gi
+      min:
+        cpu: 50m
+        memory: 64Mi
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: monitoring-limits
+  namespace: monitoring
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: 500m
+        memory: 512Mi
+      defaultRequest:
+        cpu: 100m
+        memory: 128Mi
+      max:
+        cpu: "1"
+        memory: 1Gi
+      min:
+        cpu: 50m
+        memory: 64Mi
+
+
+=== C:\Users\khaled\Desktop\projects\enterprise cloud platform\kubernetes\namespaces\resource-quota.yaml ===
+
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: platform-quota
+  namespace: platform
+spec:
+  hard:
+    requests.cpu: "1"
+    requests.memory: 1Gi
+    limits.cpu: "2"
+    limits.memory: 2Gi
+    pods: "20"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: security-quota
+  namespace: security
+spec:
+  hard:
+    requests.cpu: 500m
+    requests.memory: 512Mi
+    limits.cpu: "1"
+    limits.memory: 1Gi
+    pods: "10"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: monitoring-quota
+  namespace: monitoring
+spec:
+  hard:
+    requests.cpu: 500m
+    requests.memory: 512Mi
+    limits.cpu: "1"
+    limits.memory: 1Gi
+    pods: "10"
+
