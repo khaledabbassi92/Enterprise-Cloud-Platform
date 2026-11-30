@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 .env
 .terraform/
 *.tfstate
@@ -8,3 +9,30 @@ __pycache__/
 .venv/
 *.pyc
 .DS_Store
+=======
+# Secrets and local environment
+.env
+*.pem
+*.key
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfplan
+
+# Local tooling
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+>>>>>>> origin/main

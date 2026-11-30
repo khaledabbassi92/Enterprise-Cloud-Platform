@@ -1,12 +1,45 @@
+<<<<<<< HEAD
 name: Infrastructure CI
+=======
+name: CI
+>>>>>>> origin/main
 
 on:
   push:
     branches: [main, master]
   pull_request:
+<<<<<<< HEAD
 
 jobs:
   terraform:
+=======
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python tests, lint, and image build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Test
+        run: pytest -q
+      - name: Build container
+        run: docker build -t enterprise-platform-api:${{ github.sha }} .
+
+  terraform:
+    name: Terraform validation
+>>>>>>> origin/main
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -15,6 +48,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
         with:
+<<<<<<< HEAD
           terraform_version: 1.9.8
       - name: Terraform format
         run: terraform fmt -check -recursive
@@ -22,3 +56,25 @@ jobs:
         run: terraform init -backend=false
       - name: Terraform validate
         run: terraform validate
+=======
+          terraform_version: "1.9.8"
+      - name: Format
+        run: terraform fmt -check -recursive
+      - name: Initialize
+        run: terraform init -backend=false -input=false
+      - name: Validate
+        run: terraform validate
+
+  security:
+    name: Infrastructure security scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Checkov
+        run: pip install checkov
+      - name: Scan Terraform and Kubernetes
+        run: checkov -d infrastructure/terraform kubernetes --soft-fail --quiet
+>>>>>>> origin/main
