@@ -3,14 +3,20 @@ import json
 import os
 from contextlib import asynccontextmanager
 from typing import Annotated
-from app.security_routes import router as security_router
 
 import psycopg
 import redis
-from fastapi import FastAPI, HTTPException, status
-
+from fastapi import Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
 from psycopg.rows import dict_row
+
+from app.security import (
+    get_connection,
+    get_current_user,
+    hash_password,
+    require_roles,
+)
+from app.security_routes import router as security_router
 
 
 DATABASE_URL = os.getenv(
@@ -34,8 +40,10 @@ CACHE_KEY = "platform:items"
 CACHE_TTL = 30
 
 
-def initialize_database() -> None:
-    with psycopg.connect(DATABASE_URL, connect_timeout=5) as connection:
+def initialize_database():
+
+    with get_connection() as connection:
+
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS items (
@@ -47,22 +55,102 @@ def initialize_database() -> None:
             """
         )
 
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS platform_users (
+                id BIGSERIAL PRIMARY KEY,
+                username VARCHAR(64) UNIQUE NOT NULL,
+                email VARCHAR(254) UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                role VARCHAR(32) NOT NULL DEFAULT 'platform-user'
+                    CHECK (
+                        role IN (
+                            'platform-user',
+                            'platform-operator',
+                            'platform-admin'
+                        )
+                    ),
+                is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """
+        )
+
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS refresh_tokens (
+                jti UUID PRIMARY KEY,
+                user_id BIGINT NOT NULL
+                    REFERENCES platform_users(id)
+                    ON DELETE CASCADE,
+                expires_at TIMESTAMPTZ NOT NULL,
+                revoked_at TIMESTAMPTZ,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """
+        )
+
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS
+            idx_refresh_tokens_user_id
+            ON refresh_tokens(user_id)
+            """
+        )
+
+        # Bootstrap the first administrator only once.
+        username = os.getenv("BOOTSTRAP_ADMIN_USERNAME")
+        email = os.getenv("BOOTSTRAP_ADMIN_EMAIL")
+        password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD")
+
+        if username and email and password:
+
+            existing = connection.execute(
+                """
+                SELECT id
+                FROM platform_users
+                WHERE username = %s
+                """,
+                (username,),
+            ).fetchone()
+
+            if existing is None:
+                connection.execute(
+                    """
+                    INSERT INTO platform_users (
+                        username,
+                        email,
+                        password_hash,
+                        role
+                    )
+                    VALUES (%s, %s, %s, 'platform-admin')
+                    """,
+                    (
+                        username,
+                        email.lower(),
+                        hash_password(password),
+                    ),
+                )
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+
     if os.getenv("APP_ENV") != "test":
         initialize_database()
 
     yield
+
     cache.close()
 
 
 app = FastAPI(
     title="Enterprise Platform API",
-    description="Core application API for the Enterprise Cloud Platform.",
-    version="0.1.0",
+    description="Enterprise Cloud Platform API with JWT authentication and RBAC.",
+    version="0.2.0",
     lifespan=lifespan,
 )
+
 app.include_router(security_router)
 
 
@@ -75,7 +163,7 @@ class ItemCreate(BaseModel):
 def root():
     return {
         "name": "Enterprise Platform API",
-        "version": "0.1.0",
+        "version": "0.2.0",
         "status": "running",
     }
 
@@ -87,8 +175,12 @@ def liveness():
 
 @app.get("/health/ready")
 def readiness():
+
     try:
-        with psycopg.connect(DATABASE_URL, connect_timeout=2) as connection:
+        with psycopg.connect(
+            DATABASE_URL,
+            connect_timeout=2,
+        ) as connection:
             connection.execute("SELECT 1")
 
         cache.ping()
@@ -98,6 +190,7 @@ def readiness():
             "database": "connected",
             "redis": "connected",
         }
+
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -106,7 +199,16 @@ def readiness():
 
 
 @app.get("/api/v1/items")
-def list_items():
+def list_items(
+    user: dict = Depends(
+        require_roles(
+            "platform-user",
+            "platform-operator",
+            "platform-admin",
+        )
+    ),
+):
+
     try:
         cached = cache.get(CACHE_KEY)
 
@@ -121,6 +223,7 @@ def list_items():
             connect_timeout=5,
             row_factory=dict_row,
         ) as connection:
+
             rows = connection.execute(
                 """
                 SELECT id, name, description, created_at
@@ -159,13 +262,23 @@ def list_items():
     "/api/v1/items",
     status_code=status.HTTP_201_CREATED,
 )
-def create_item(item: ItemCreate):
+def create_item(
+    item: ItemCreate,
+    user: dict = Depends(
+        require_roles(
+            "platform-operator",
+            "platform-admin",
+        )
+    ),
+):
+
     try:
         with psycopg.connect(
             DATABASE_URL,
             connect_timeout=5,
             row_factory=dict_row,
         ) as connection:
+
             created = connection.execute(
                 """
                 INSERT INTO items (name, description)
