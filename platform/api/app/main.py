@@ -6,7 +6,7 @@ from typing import Annotated
 
 import psycopg
 import redis
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from psycopg.rows import dict_row
 
@@ -17,6 +17,11 @@ from app.security import (
     require_roles,
 )
 from app.security_routes import router as security_router
+from app.audit import initialize_audit_table
+from app.logging_config import configure_logging
+import logging
+import time
+import uuid
 
 
 DATABASE_URL = os.getenv(
@@ -138,11 +143,15 @@ async def lifespan(app: FastAPI):
 
     if os.getenv("APP_ENV") != "test":
         initialize_database()
+        initialize_audit_table()
 
     yield
 
     cache.close()
 
+
+configure_logging()
+logger = logging.getLogger("platform.api")
 
 app = FastAPI(
     title="Enterprise Platform API",
@@ -152,6 +161,28 @@ app = FastAPI(
 )
 
 app.include_router(security_router)
+
+
+@app.middleware("http")
+async def request_logging_middleware(request: Request, call_next):
+    request_id = request.headers.get("x-request-id") or str(uuid.uuid4())
+    started = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        response.headers["X-Request-ID"] = request_id
+        return response
+    finally:
+        duration_ms = round((time.perf_counter() - started) * 1000, 2)
+        # Do not log query strings, headers, request bodies, or credentials.
+        logger.info(
+            "http_request_completed",
+            extra={"event": "http_request", "request_id": request_id,
+                   "method": request.method, "path": request.url.path,
+                   "status_code": status_code, "duration_ms": duration_ms,
+                   "client_ip": request.client.host if request.client else None},
+        )
 
 
 class ItemCreate(BaseModel):

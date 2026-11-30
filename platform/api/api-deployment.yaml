@@ -1,4 +1,4 @@
-﻿
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -16,8 +16,22 @@ spec:
       labels:
         app: platform-api
     spec:
+      serviceAccountName: platform-api
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: api
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           image: enterprise-platform-api:0.2.0
           imagePullPolicy: IfNotPresent
           command:

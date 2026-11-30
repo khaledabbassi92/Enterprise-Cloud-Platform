@@ -1,22 +1,27 @@
-﻿$ErrorActionPreference = "Continue"
+$ErrorActionPreference = "Stop"
 
-Write-Host "`n========== KUBERNETES NODES =========="
+Write-Host "=== Python compile ==="
+python -m compileall -q .\platform\api\app
+if ($LASTEXITCODE -ne 0) { throw "Python compilation failed" }
+
+Write-Host "=== API tests ==="
+Push-Location .\platform\api
+try {
+    python -m pytest -q .\tests
+    if ($LASTEXITCODE -ne 0) { throw "API tests failed" }
+}
+finally {
+    Pop-Location
+}
+
+Write-Host "=== Kubernetes state ==="
 kubectl get nodes
+kubectl get pods -n platform -o wide
+kubectl get pods -n secrets -o wide
+kubectl get serviceaccounts,networkpolicies -n platform
+kubectl get networkpolicies -n secrets
 
-Write-Host "`n========== PLATFORM PODS =========="
-kubectl get pods -n platform
+Write-Host "=== API rollout ==="
+kubectl rollout status deployment/platform-api -n platform --timeout=120s
 
-Write-Host "`n========== OPENBAO =========="
-kubectl get pods,services -n secrets
-
-Write-Host "`n========== NETWORK POLICIES =========="
-kubectl get networkpolicies -A
-
-Write-Host "`n========== API TESTS =========="
-python -m pytest -v
-
-Write-Host "`n========== PYTHON SYNTAX =========="
-python -m compileall .\platform\api\app
-
-Write-Host "`n========== GIT CHECK =========="
-git diff --check
+Write-Host "Verification commands completed. NetworkPolicy enforcement still requires a supporting CNI and explicit connectivity tests."

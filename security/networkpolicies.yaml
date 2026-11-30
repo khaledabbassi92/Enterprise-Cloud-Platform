@@ -1,13 +1,32 @@
-﻿apiVersion: networking.k8s.io/v1
+# Requires a NetworkPolicy-enforcing CNI (Calico or Cilium). kind's default CNI does not enforce these rules.
+apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: platform-default-deny
   namespace: platform
 spec:
   podSelector: {}
-  policyTypes:
-    - Ingress
-    - Egress
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: platform-allow-dns
+  namespace: platform
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -16,158 +35,105 @@ metadata:
   namespace: platform
 spec:
   podSelector:
-    matchLabels:
-      app: platform-gateway
-  policyTypes:
-    - Ingress
+    matchLabels: { app: platform-gateway }
+  policyTypes: [Ingress]
   ingress:
-    - from:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-      ports:
-        - protocol: TCP
-          port: 8080
+    - ports:
+        - { protocol: TCP, port: 8080 }
+        - { protocol: TCP, port: 8443 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: gateway-egress
+  name: gateway-to-api
   namespace: platform
 spec:
   podSelector:
-    matchLabels:
-      app: platform-gateway
-  policyTypes:
-    - Egress
+    matchLabels: { app: platform-gateway }
+  policyTypes: [Egress]
   egress:
     - to:
         - podSelector:
-            matchLabels:
-              app: platform-api
+            matchLabels: { app: platform-api }
       ports:
-        - protocol: TCP
-          port: 8000
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
+        - { protocol: TCP, port: 8000 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: api-ingress
+  name: api-from-gateway
   namespace: platform
 spec:
   podSelector:
-    matchLabels:
-      app: platform-api
-  policyTypes:
-    - Ingress
+    matchLabels: { app: platform-api }
+  policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
-            matchLabels:
-              app: platform-gateway
+            matchLabels: { app: platform-gateway }
       ports:
-        - protocol: TCP
-          port: 8000
+        - { protocol: TCP, port: 8000 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: api-egress
+  name: api-to-data-services
   namespace: platform
 spec:
   podSelector:
-    matchLabels:
-      app: platform-api
-  policyTypes:
-    - Egress
+    matchLabels: { app: platform-api }
+  policyTypes: [Egress]
   egress:
     - to:
         - podSelector:
-            matchLabels:
-              app: postgres
+            matchLabels: { app: postgres }
       ports:
-        - protocol: TCP
-          port: 5432
+        - { protocol: TCP, port: 5432 }
     - to:
         - podSelector:
-            matchLabels:
-              app: redis
+            matchLabels: { app: redis }
       ports:
-        - protocol: TCP
-          port: 6379
+        - { protocol: TCP, port: 6379 }
     - to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: secrets
           podSelector:
-            matchLabels:
-              app: openbao
+            matchLabels: { app: openbao }
       ports:
-        - protocol: TCP
-          port: 8200
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - protocol: UDP
-          port: 53
-        - protocol: TCP
-          port: 53
+        - { protocol: TCP, port: 8200 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: postgres-ingress
+  name: postgres-from-api
   namespace: platform
 spec:
   podSelector:
-    matchLabels:
-      app: postgres
-  policyTypes:
-    - Ingress
+    matchLabels: { app: postgres }
+  policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
-            matchLabels:
-              app: platform-api
+            matchLabels: { app: platform-api }
       ports:
-        - protocol: TCP
-          port: 5432
+        - { protocol: TCP, port: 5432 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: redis-ingress
+  name: redis-from-api
   namespace: platform
 spec:
   podSelector:
-    matchLabels:
-      app: redis
-  policyTypes:
-    - Ingress
+    matchLabels: { app: redis }
+  policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
-            matchLabels:
-              app: platform-api
+            matchLabels: { app: platform-api }
       ports:
-        - protocol: TCP
-          port: 6379
+        - { protocol: TCP, port: 6379 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -176,29 +142,23 @@ metadata:
   namespace: secrets
 spec:
   podSelector: {}
-  policyTypes:
-    - Ingress
-    - Egress
+  policyTypes: [Ingress, Egress]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: openbao-ingress
+  name: openbao-from-api
   namespace: secrets
 spec:
   podSelector:
-    matchLabels:
-      app: openbao
-  policyTypes:
-    - Ingress
+    matchLabels: { app: openbao }
+  policyTypes: [Ingress]
   ingress:
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: platform
           podSelector:
-            matchLabels:
-              app: platform-api
+            matchLabels: { app: platform-api }
       ports:
-        - protocol: TCP
-          port: 8200
+        - { protocol: TCP, port: 8200 }

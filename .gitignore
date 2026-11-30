@@ -1,15 +1,3 @@
-<<<<<<< HEAD
-.env
-.terraform/
-*.tfstate
-*.tfstate.*
-crash.log
-__pycache__/
-.pytest_cache/
-.venv/
-*.pyc
-.DS_Store
-=======
 # Secrets and local environment
 .env
 *.pem
@@ -35,4 +23,3 @@ crash.*.log
 .idea/
 .DS_Store
 Thumbs.db
->>>>>>> origin/main

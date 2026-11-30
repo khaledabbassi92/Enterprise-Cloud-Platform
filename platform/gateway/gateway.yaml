@@ -1,4 +1,4 @@
-﻿apiVersion: v1
+apiVersion: v1
 kind: ConfigMap
 metadata:
   name: platform-gateway-config
@@ -9,7 +9,25 @@ data:
         listen 8080;
         server_name _;
 
+        location = /gateway/health {
+            default_type application/json;
+            return 200 '{"status":"gateway-alive"}';
+        }
+
+        location / {
+            return 301 https://$host:8443$request_uri;
+        }
+    }
+
+    server {
+        listen 8443 ssl;
+        server_name _;
         client_max_body_size 2m;
+        ssl_certificate /etc/nginx/tls/tls.crt;
+        ssl_certificate_key /etc/nginx/tls/tls.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        ssl_session_cache shared:TLS:10m;
+        ssl_session_timeout 10m;
 
         location / {
             proxy_pass http://platform-api.platform.svc.cluster.local:8000;
@@ -17,14 +35,9 @@ data:
             proxy_set_header Host $host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-            proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+            proxy_set_header X-Forwarded-Proto https;
             proxy_connect_timeout 5s;
             proxy_read_timeout 30s;
-        }
-
-        location = /gateway/health {
-            default_type application/json;
-            return 200 '{"status":"gateway-alive"}';
         }
     }
 ---
@@ -43,8 +56,21 @@ spec:
       labels:
         app: platform-gateway
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: nginx
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           image: nginx:1.27-alpine
           ports:
             - name: http
@@ -70,10 +96,24 @@ spec:
             - name: nginx-config
               mountPath: /etc/nginx/conf.d
               readOnly: true
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /var/run
+            - name: nginx-tls
+              mountPath: /etc/nginx/tls
+              readOnly: true
       volumes:
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}
         - name: nginx-config
           configMap:
             name: platform-gateway-config
+        - name: nginx-tls
+          secret:
+            secretName: platform-gateway-tls
 ---
 apiVersion: v1
 kind: Service
@@ -85,7 +125,11 @@ spec:
   selector:
     app: platform-gateway
   ports:
-    - name: http
+    - name: http-redirect
       port: 8080
       targetPort: 8080
       nodePort: 30080
+    - name: https
+      port: 8443
+      targetPort: 8443
+      nodePort: 30443

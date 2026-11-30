@@ -1,8 +1,8 @@
-﻿name: Security Scanning
+name: Security Scanning
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
   workflow_dispatch:
 
@@ -11,46 +11,37 @@ permissions:
 
 jobs:
   dependency-scan:
-    name: Python dependency scan
+    name: Python dependency audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-
-      - name: Install pip-audit
-        run: pip install pip-audit
-
-      - name: Audit API dependencies
-        run: pip-audit -r platform/api/requirements.txt
+      - run: python -m pip install --upgrade pip pip-audit
+      - run: pip-audit -r platform/api/requirements.txt
 
   infrastructure-scan:
-    name: Infrastructure security scan
+    name: Kubernetes and Terraform configuration scan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Checkov
-        run: pip install checkov
-
-      - name: Scan Kubernetes manifests
-        run: checkov -d platform --framework kubernetes --soft-fail
-
-      - name: Scan Terraform
-        run: checkov -d infrastructure/terraform --framework terraform --soft-fail
+      - uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: .
+          framework: kubernetes,terraform,dockerfile
+          quiet: true
+          soft_fail: false
 
   filesystem-scan:
     name: Repository vulnerability scan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Trivy filesystem scan
-        uses: aquasecurity/trivy-action@0.28.0
+      - uses: aquasecurity/trivy-action@0.28.0
         with:
           scan-type: fs
           scan-ref: .
           severity: CRITICAL,HIGH
-          exit-code: "0"
+          exit-code: "1"
+          ignore-unfixed: true

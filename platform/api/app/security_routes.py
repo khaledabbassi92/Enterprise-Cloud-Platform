@@ -1,14 +1,12 @@
 
 import os
 
-import psycopg
 from argon2.exceptions import HashingError
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from psycopg.errors import UniqueViolation
 from typing import Literal
 from app.security import (
-    VALID_ROLES,
     get_connection,
     get_current_user,
     hash_password,
@@ -18,6 +16,7 @@ from app.security import (
     rotate_refresh_token,
     verify_password,
 )
+from app.audit import record_security_event
 
 
 router = APIRouter(
@@ -62,7 +61,7 @@ class LogoutRequest(BaseModel):
     "/register",
     status_code=status.HTTP_201_CREATED,
 )
-def register(data: RegisterRequest):
+def register(data: RegisterRequest, request: Request):
 
     if os.getenv("ALLOW_REGISTRATION", "false").lower() != "true":
         raise HTTPException(
@@ -90,6 +89,7 @@ def register(data: RegisterRequest):
                 ),
             ).fetchone()
 
+        record_security_event("account_registered", username=user["username"], user_id=user["id"], ip_address=request.client.host if request.client else None)
         return {
             "message": "Account created",
             "user": user,
@@ -109,7 +109,7 @@ def register(data: RegisterRequest):
 
 
 @router.post("/login")
-def login(data: LoginRequest):
+def login(data: LoginRequest, request: Request):
 
     with get_connection() as connection:
         user = connection.execute(
@@ -130,12 +130,14 @@ def login(data: LoginRequest):
             user["password_hash"],
         )
     ):
+        record_security_event("login_failed", username=data.username, ip_address=request.client.host if request.client else None)
         raise HTTPException(
             status_code=401,
             detail="Invalid username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    record_security_event("login_succeeded", username=user["username"], user_id=user["id"], ip_address=request.client.host if request.client else None)
     return {
         **issue_token_pair(user),
         "user": {
@@ -149,6 +151,7 @@ def login(data: LoginRequest):
 @router.post("/users", status_code=201)
 def create_platform_user(
     data: AdminCreateUserRequest,
+    request: Request,
     admin: dict = Depends(
         require_roles("platform-admin")
     ),
@@ -174,6 +177,7 @@ def create_platform_user(
                 ),
             ).fetchone()
 
+        record_security_event("admin_created_user", username=admin["username"], user_id=admin["id"], ip_address=request.client.host if request.client else None, details={"created_username": user["username"], "assigned_role": user["role"]})
         return {
             "message": "User created",
             "user": user,
@@ -186,14 +190,21 @@ def create_platform_user(
         ) from exc
         
 @router.post("/refresh")
-def refresh(data: RefreshRequest):
-    return rotate_refresh_token(data.refresh_token)
+def refresh(data: RefreshRequest, request: Request):
+    try:
+        result = rotate_refresh_token(data.refresh_token)
+    except HTTPException:
+        record_security_event("refresh_token_rejected", ip_address=request.client.host if request.client else None)
+        raise
+    record_security_event("refresh_token_rotated", ip_address=request.client.host if request.client else None)
+    return result
 
 
 @router.post("/logout")
-def logout(data: LogoutRequest):
+def logout(data: LogoutRequest, request: Request):
 
     revoke_refresh_token(data.refresh_token)
+    record_security_event("logout", ip_address=request.client.host if request.client else None)
 
     return {
         "message": "Refresh token revoked",

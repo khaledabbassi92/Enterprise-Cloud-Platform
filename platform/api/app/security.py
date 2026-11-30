@@ -2,7 +2,6 @@
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
-from functools import lru_cache
 from typing import Any
 
 import jwt
@@ -13,9 +12,10 @@ from argon2.exceptions import (
     VerificationError,
     VerifyMismatchError,
 )
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.rows import dict_row
+from app.audit import record_security_event
 
 
 DATABASE_URL = os.getenv(
@@ -262,12 +262,14 @@ def revoke_refresh_token(token: str) -> None:
 
 
 async def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(
         bearer_scheme
     ),
 ) -> dict[str, Any]:
 
     if credentials is None:
+        record_security_event("authentication_missing_token", ip_address=request.client.host if request.client else None)
         raise HTTPException(
             status_code=401,
             detail="Missing bearer token",
@@ -298,6 +300,7 @@ async def get_current_user(
         return user
 
     except Exception as exc:
+        record_security_event("authentication_failed", ip_address=request.client.host if request.client else None, details={"reason": type(exc).__name__})
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired access token",
@@ -308,10 +311,12 @@ async def get_current_user(
 def require_roles(*allowed_roles: str):
 
     async def role_checker(
+        request: Request,
         user: dict[str, Any] = Depends(get_current_user),
     ) -> dict[str, Any]:
 
         if user["role"] not in allowed_roles:
+            record_security_event("authorization_denied", username=user.get("username"), user_id=user.get("id"), ip_address=request.client.host if request.client else None, details={"required_roles": ",".join(allowed_roles)})
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Insufficient permissions",

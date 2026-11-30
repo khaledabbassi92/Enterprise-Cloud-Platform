@@ -77,3 +77,38 @@ def test_refresh_token_has_correct_type():
 def test_invalid_token_is_rejected():
     with pytest.raises(Exception):
         decode_token("this-is-not-a-valid-token")
+
+
+def test_audit_event_does_not_persist_credentials(monkeypatch):
+    import json
+
+    from app import audit
+
+    class FakeConnection:
+        params = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def execute(self, _query, params):
+            self.params = params
+
+    fake = FakeConnection()
+    monkeypatch.setattr("app.security.get_connection", lambda: fake)
+
+    audit.record_security_event(
+        "login_failed",
+        username="test-user",
+        details={
+            "reason": "invalid_credentials",
+            "password": "must-not-be-stored",
+            "refresh_token": "must-not-be-stored-either",
+        },
+    )
+
+    stored_details = json.loads(fake.params[4])
+    assert stored_details == {"reason": "invalid_credentials"}
+    assert "must-not-be-stored" not in fake.params[4]

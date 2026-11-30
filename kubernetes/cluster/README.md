@@ -1,4 +1,3 @@
-
 # Kubernetes Cluster Foundation
 
 ## Overview
@@ -9,15 +8,16 @@ Local Kubernetes infrastructure for the Enterprise Cloud Platform.
 
 - Distribution: kind
 - Nodes: 1 control-plane, 2 workers
-- Cluster name: enterprise-platform
+- Cluster name: `enterprise-platform`
+- Host ports: HTTP redirect `8080`, HTTPS `8443`
 
 ## Namespaces
 
 | Namespace | Purpose |
 |---|---|
-| platform | Application and platform services |
-| security | Identity and secrets management |
-| monitoring | Metrics and observability |
+| `platform` | API, gateway, PostgreSQL and Redis |
+| `secrets` | OpenBao |
+| `monitoring` | Later observability milestone |
 
 ## Create cluster
 

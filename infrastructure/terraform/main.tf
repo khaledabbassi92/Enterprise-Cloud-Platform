@@ -1,16 +1,3 @@
-<<<<<<< HEAD
-resource "aws_s3_bucket" "artifacts" {
-  bucket = "${var.project_name}-artifacts"
-}
-
-resource "aws_sqs_queue" "events" {
-  name                       = "${var.project_name}-events"
-  visibility_timeout_seconds = 30
-  message_retention_seconds  = 86400
-}
-
-resource "aws_dynamodb_table" "metadata" {
-=======
 resource "aws_s3_bucket" "platform_artifacts" {
   bucket        = "${var.project_name}-artifacts"
   force_destroy = true
@@ -49,7 +36,6 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "artifacts_encrypt
 }
 
 resource "aws_dynamodb_table" "platform_metadata" {
->>>>>>> origin/main
   name         = "${var.project_name}-metadata"
   billing_mode = "PAY_PER_REQUEST"
   hash_key     = "id"
@@ -58,8 +44,6 @@ resource "aws_dynamodb_table" "platform_metadata" {
     name = "id"
     type = "S"
   }
-<<<<<<< HEAD
-=======
 
   tags = {
     Project     = var.project_name
@@ -70,7 +54,7 @@ resource "aws_dynamodb_table" "platform_metadata" {
 
 resource "aws_sqs_queue" "platform_events" {
   name                      = "${var.project_name}-events"
-  message_retention_seconds = 345600
+  message_retention_seconds  = 345600
   visibility_timeout_seconds = 30
   sqs_managed_sse_enabled   = true
 
@@ -79,5 +63,4 @@ resource "aws_sqs_queue" "platform_events" {
     Environment = "local"
     ManagedBy   = "Terraform"
   }
->>>>>>> origin/main
 }

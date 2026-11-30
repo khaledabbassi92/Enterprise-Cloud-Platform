@@ -17,6 +17,9 @@ if ($LASTEXITCODE -ne 0) {
     throw "Kubernetes namespace platform is unavailable."
 }
 
+kubectl apply -f .\security\namespaces.yaml
+if ($LASTEXITCODE -ne 0) { throw "Could not apply security namespace labels." }
+
 # 3. Read existing PostgreSQL connection string
 Write-Host "`n[1/8] Reading existing database configuration..." -ForegroundColor Yellow
 
@@ -48,9 +51,16 @@ if ($LASTEXITCODE -eq 0 -and $existingJwtEncoded) {
     Write-Host "Existing JWT secret preserved."
 }
 else {
-    $jwtSecret = [Convert]::ToBase64String(
-        [Security.Cryptography.RandomNumberGenerator]::GetBytes(48)
-    )
+    # Compatible with Windows PowerShell 5.1 / .NET Framework.
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $randomBytes = New-Object byte[] 48
+    try {
+        $rng.GetBytes($randomBytes)
+    }
+    finally {
+        $rng.Dispose()
+    }
+    $jwtSecret = [Convert]::ToBase64String($randomBytes)
     Write-Host "New JWT secret generated."
 }
 
@@ -131,6 +141,9 @@ if ($LASTEXITCODE -ne 0) {
 # 9. Retire conflicting API manifest
 Write-Host "`n[7/8] Applying API deployment..." -ForegroundColor Yellow
 
+kubectl apply -f .\security\rbac\platform-api.yaml
+if ($LASTEXITCODE -ne 0) { throw "Could not create the restricted API ServiceAccount." }
+
 if (Test-Path ".\platform\api\api.yaml") {
     if (-not (Test-Path ".\platform\api\api.yaml.legacy-disabled")) {
         Move-Item `
@@ -153,8 +166,24 @@ if ($LASTEXITCODE -ne 0) {
     throw "API rollout failed. Keycloak has NOT been removed."
 }
 
-# 10. Remove old Keycloak resources only after API rollout succeeds
-Write-Host "`n[8/8] Removing Keycloak resources..." -ForegroundColor Yellow
+# 10. Apply the remaining local security baseline after the API is healthy.
+Write-Host "`nApplying NetworkPolicies and OpenBao..." -ForegroundColor Yellow
+kubectl apply -f .\security\networkpolicies.yaml
+if ($LASTEXITCODE -ne 0) { throw "NetworkPolicy application failed." }
+
+kubectl apply -f .\security\openbao\openbao.yaml
+if ($LASTEXITCODE -ne 0) { throw "OpenBao manifest application failed." }
+kubectl rollout status deployment/openbao -n secrets --timeout=120s
+if ($LASTEXITCODE -ne 0) { throw "OpenBao rollout failed." }
+
+if (Get-Command openssl -ErrorAction SilentlyContinue) {
+    & .\scripts\enable-gateway-tls.ps1
+} else {
+    Write-Warning "OpenSSL not found; run scripts/enable-gateway-tls.ps1 after installing OpenSSL."
+}
+
+# 11. Remove old Keycloak resources only after API rollout succeeds
+Write-Host "`nRemoving any remaining legacy Keycloak resources..." -ForegroundColor Yellow
 
 kubectl delete `
     deployment/keycloak `
@@ -165,7 +194,7 @@ kubectl delete `
     --ignore-not-found
 
 Write-Host "`n======================================" -ForegroundColor Green
-Write-Host " SECURITY DEPLOYMENT COMPLETED" -ForegroundColor Green
+Write-Host " SECURITY BASELINE DEPLOYMENT COMPLETED" -ForegroundColor Green
 Write-Host "======================================"
 
 Write-Host "`nAPI pods:"
