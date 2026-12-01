@@ -1,27 +1,44 @@
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+Set-Location $root
 
-Write-Host "=== Python compile ==="
+Write-Host '=== Python compilation ===' -ForegroundColor Cyan
 python -m compileall -q .\platform\api\app
-if ($LASTEXITCODE -ne 0) { throw "Python compilation failed" }
+if ($LASTEXITCODE -ne 0) { throw 'Python compilation failed.' }
 
-Write-Host "=== API tests ==="
+Write-Host '=== API tests ===' -ForegroundColor Cyan
 Push-Location .\platform\api
 try {
     python -m pytest -q .\tests
-    if ($LASTEXITCODE -ne 0) { throw "API tests failed" }
+    if ($LASTEXITCODE -ne 0) { throw 'API tests failed.' }
 }
-finally {
-    Pop-Location
-}
+finally { Pop-Location }
 
-Write-Host "=== Kubernetes state ==="
-kubectl get nodes
-kubectl get pods -n platform -o wide
-kubectl get pods -n secrets -o wide
-kubectl get serviceaccounts,networkpolicies -n platform
-kubectl get networkpolicies -n secrets
+Write-Host '=== Kubernetes cluster and workloads ===' -ForegroundColor Cyan
+& kubectl get nodes
+if ($LASTEXITCODE -ne 0) { throw 'Kubernetes API is unavailable.' }
+& kubectl get pods -n platform -o wide
+& kubectl get pods -n secrets -o wide
+& kubectl get pvc -A
 
-Write-Host "=== API rollout ==="
-kubectl rollout status deployment/platform-api -n platform --timeout=120s
+Write-Host '=== Required NetworkPolicies ===' -ForegroundColor Cyan
+& kubectl get networkpolicies -A
+if ($LASTEXITCODE -ne 0) { throw 'Could not list NetworkPolicies.' }
 
-Write-Host "Verification commands completed. NetworkPolicy enforcement still requires a supporting CNI and explicit connectivity tests."
+Write-Host '=== API rollout ===' -ForegroundColor Cyan
+& kubectl rollout status deployment/platform-api -n platform --timeout=180s
+if ($LASTEXITCODE -ne 0) { throw 'Platform API is not Ready.' }
+
+Write-Host '=== OpenBao TLS and seal status ===' -ForegroundColor Cyan
+& kubectl exec -n secrets openbao-0 -- bao status
+if ($LASTEXITCODE -ne 0) { throw 'OpenBao CLI status failed. Check BAO_CACERT and the OpenBao TLS Secret.' }
+
+Write-Host '=== OpenBao permissions smoke test ===' -ForegroundColor Cyan
+& .\scripts\test-openbao.ps1
+if ($LASTEXITCODE -ne 0) { throw 'OpenBao smoke test failed.' }
+
+Write-Host '=== NetworkPolicy enforcement ===' -ForegroundColor Cyan
+& .\scripts\verify-network-policies.ps1
+if ($LASTEXITCODE -ne 0) { throw 'NetworkPolicy enforcement tests failed.' }
+
+Write-Host 'All configured security checks passed. Review evidence/security/network-policy-tests.md.' -ForegroundColor Green

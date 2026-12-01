@@ -23,3 +23,9 @@ crash.*.log
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local platform recovery material and generated credentials
+openbao-init.json
+platform-credentials.json
+*.crt
+*.p12

@@ -1,9 +1,38 @@
+# OpenBao single-node server with durable file storage and TLS.
+# Starts sealed. Run scripts/provision-openbao.ps1 once to create the TLS
+# certificate, initialize, unseal, enable KV v2 at secret/ and load the
+# platform-api policy. This is a local, single-replica setup; it is not HA
+# and does not use auto-unseal. See security/BASELINE.md.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao-config
+  namespace: secrets
+data:
+  config.hcl: |
+    ui = false
+    disable_mlock = true
+
+    storage "file" {
+      path = "/openbao/data"
+    }
+
+    listener "tcp" {
+      address       = "0.0.0.0:8200"
+      tls_cert_file = "/openbao/tls/tls.crt"
+      tls_key_file  = "/openbao/tls/tls.key"
+      tls_min_version = "tls12"
+    }
+
+    api_addr = "https://openbao.secrets.svc.cluster.local:8200"
+---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: openbao
   namespace: secrets
 spec:
+  serviceName: openbao
   replicas: 1
   selector:
     matchLabels:
@@ -18,26 +47,36 @@ spec:
         runAsNonRoot: true
         runAsUser: 100
         runAsGroup: 1000
+        fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: openbao
           image: openbao/openbao:2.3.1
+          command: ["bao"]
           args:
             - server
-            - -dev
-            - -dev-listen-address=0.0.0.0:8200
-          env:
-            - name: BAO_DEV_ROOT_TOKEN_ID
-              valueFrom:
-                secretKeyRef:
-                  name: openbao-dev-token
-                  key: BAO_DEV_ROOT_TOKEN_ID
+            - -config=/openbao/config/config.hcl
           ports:
-            - name: http
+            - name: https
               containerPort: 8200
               protocol: TCP
+          env:
+            # Make the in-pod CLI trust the same certificate served by the listener.
+            # Without BAO_CACERT, `bao status` fails with x509 unknown authority.
+            - name: BAO_ADDR
+              value: https://127.0.0.1:8200
+            - name: BAO_CACERT
+              value: /openbao/tls/tls.crt
           volumeMounts:
+            - name: data
+              mountPath: /openbao/data
+            - name: config
+              mountPath: /openbao/config
+              readOnly: true
+            - name: tls
+              mountPath: /openbao/tls
+              readOnly: true
             - name: tmp
               mountPath: /tmp
           resources:
@@ -47,6 +86,20 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
+          # Readiness reports 503 while sealed, so the pod is only Ready once unsealed.
+          readinessProbe:
+            httpGet:
+              path: /v1/sys/health
+              port: https
+              scheme: HTTPS
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          # Liveness only checks the port. A sealed server must not be restarted.
+          livenessProbe:
+            tcpSocket:
+              port: https
+            initialDelaySeconds: 15
+            periodSeconds: 20
           securityContext:
             runAsNonRoot: true
             runAsUser: 100
@@ -56,12 +109,27 @@ spec:
             capabilities:
               drop:
                 - ALL
-              add:
-                - SETGID
-                - SETUID
       volumes:
+        - name: config
+          configMap:
+            name: openbao-config
+        - name: tls
+          secret:
+            secretName: openbao-tls
         - name: tmp
           emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        # Use the default local-path StorageClass. Keeping this field unset
+        # allows an existing StatefulSet/PVC to be updated without an
+        # immutable volumeClaimTemplates change.
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi
 ---
 apiVersion: v1
 kind: Service
@@ -73,7 +141,7 @@ spec:
   selector:
     app: openbao
   ports:
-    - name: http
+    - name: https
       port: 8200
       targetPort: 8200
       protocol: TCP

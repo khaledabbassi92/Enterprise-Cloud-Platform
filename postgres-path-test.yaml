@@ -1,0 +1,48 @@
+﻿apiVersion: v1
+kind: Pod
+metadata:
+  name: postgres-path-test
+  namespace: platform
+spec:
+  restartPolicy: Never
+  nodeName: enterprise-platform-worker
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 70
+    runAsGroup: 0
+    fsGroup: 70
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: test
+      image: postgres:17-alpine
+      command:
+        - sh
+        - -c
+        - |
+          echo "=== IDENTITY ==="
+          id
+
+          echo "=== EXACT POSTGRES PATH ==="
+          ls -ldn /var/lib/postgresql
+          ls -ldn /var/lib/postgresql/data
+          ls -ldn /var/lib/postgresql/data/pgdata
+
+          echo "=== FIND ==="
+          find /var/lib/postgresql/data/pgdata -mindepth 1 -maxdepth 1 -print
+
+          echo "=== TEST COMPLETE ==="
+          sleep 120
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+      volumeMounts:
+        - name: database
+          mountPath: /var/lib/postgresql/data
+          readOnly: true
+  volumes:
+    - name: database
+      persistentVolumeClaim:
+        claimName: postgres-data-postgres-0

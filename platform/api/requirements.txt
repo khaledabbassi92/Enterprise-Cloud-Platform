@@ -13,3 +13,4 @@ prometheus-client==0.23.1
 boto3
 
 pydantic-settings
+hvac==2.3.0

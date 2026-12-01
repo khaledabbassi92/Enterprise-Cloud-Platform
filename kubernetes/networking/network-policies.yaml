@@ -1,2 +1,4 @@
-# Canonical policies: security/networkpolicies.yaml
-# Apply from repository root: kubectl apply -f .\security\networkpolicies.yaml
+# Canonical NetworkPolicy definitions live in security/networkpolicies.yaml.
+# Apply them from the repository root with:
+#   kubectl apply -f .\security\networkpolicies.yaml
+# Kept as a pointer to avoid maintaining two divergent copies.

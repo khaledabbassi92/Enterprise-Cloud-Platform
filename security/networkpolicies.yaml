@@ -1,4 +1,6 @@
-# Requires a NetworkPolicy-enforcing CNI (Calico or Cilium). kind's default CNI does not enforce these rules.
+# Enforced by Calico in the supplied kind cluster configuration.
+# Policies are additive: the namespace default-deny policies isolate all pods,
+# and the narrowly scoped policies below grant only required traffic.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -25,8 +27,10 @@ spec:
             matchLabels:
               k8s-app: kube-dns
       ports:
-        - { protocol: UDP, port: 53 }
-        - { protocol: TCP, port: 53 }
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -35,12 +39,15 @@ metadata:
   namespace: platform
 spec:
   podSelector:
-    matchLabels: { app: platform-gateway }
+    matchLabels:
+      app: platform-gateway
   policyTypes: [Ingress]
   ingress:
     - ports:
-        - { protocol: TCP, port: 8080 }
-        - { protocol: TCP, port: 8443 }
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 8443
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -49,14 +56,17 @@ metadata:
   namespace: platform
 spec:
   podSelector:
-    matchLabels: { app: platform-gateway }
+    matchLabels:
+      app: platform-gateway
   policyTypes: [Egress]
   egress:
     - to:
         - podSelector:
-            matchLabels: { app: platform-api }
+            matchLabels:
+              app: platform-api
       ports:
-        - { protocol: TCP, port: 8000 }
+        - protocol: TCP
+          port: 8000
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -65,14 +75,17 @@ metadata:
   namespace: platform
 spec:
   podSelector:
-    matchLabels: { app: platform-api }
+    matchLabels:
+      app: platform-api
   policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
-            matchLabels: { app: platform-gateway }
+            matchLabels:
+              app: platform-gateway
       ports:
-        - { protocol: TCP, port: 8000 }
+        - protocol: TCP
+          port: 8000
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -81,27 +94,34 @@ metadata:
   namespace: platform
 spec:
   podSelector:
-    matchLabels: { app: platform-api }
+    matchLabels:
+      app: platform-api
   policyTypes: [Egress]
   egress:
     - to:
         - podSelector:
-            matchLabels: { app: postgres }
+            matchLabels:
+              app: postgres
       ports:
-        - { protocol: TCP, port: 5432 }
+        - protocol: TCP
+          port: 5432
     - to:
         - podSelector:
-            matchLabels: { app: redis }
+            matchLabels:
+              app: redis
       ports:
-        - { protocol: TCP, port: 6379 }
+        - protocol: TCP
+          port: 6379
     - to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: secrets
           podSelector:
-            matchLabels: { app: openbao }
+            matchLabels:
+              app: openbao
       ports:
-        - { protocol: TCP, port: 8200 }
+        - protocol: TCP
+          port: 8200
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -110,14 +130,17 @@ metadata:
   namespace: platform
 spec:
   podSelector:
-    matchLabels: { app: postgres }
+    matchLabels:
+      app: postgres
   policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
-            matchLabels: { app: platform-api }
+            matchLabels:
+              app: platform-api
       ports:
-        - { protocol: TCP, port: 5432 }
+        - protocol: TCP
+          port: 5432
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -126,14 +149,17 @@ metadata:
   namespace: platform
 spec:
   podSelector:
-    matchLabels: { app: redis }
+    matchLabels:
+      app: redis
   policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
-            matchLabels: { app: platform-api }
+            matchLabels:
+              app: platform-api
       ports:
-        - { protocol: TCP, port: 6379 }
+        - protocol: TCP
+          port: 6379
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -151,7 +177,8 @@ metadata:
   namespace: secrets
 spec:
   podSelector:
-    matchLabels: { app: openbao }
+    matchLabels:
+      app: openbao
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -159,6 +186,32 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: platform
           podSelector:
-            matchLabels: { app: platform-api }
+            matchLabels:
+              app: platform-api
       ports:
-        - { protocol: TCP, port: 8200 }
+        - protocol: TCP
+          port: 8200
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: secrets-allow-dns
+  namespace: secrets
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

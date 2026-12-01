@@ -16,7 +16,12 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg.rows import dict_row
 from app.audit import record_security_event
+from app.openbao import load_runtime_secrets
 
+# Resolve credentials before module-level database/JWT configuration is read.
+# This is a no-op for unit tests and the standalone local demo when OPENBAO_ADDR
+# is not configured.
+load_runtime_secrets()
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL",

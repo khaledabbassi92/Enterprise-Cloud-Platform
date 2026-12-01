@@ -1,4 +1,4 @@
-﻿path "secret/data/platform/*" {
+path "secret/data/platform/*" {
   capabilities = ["read"]
 }
 

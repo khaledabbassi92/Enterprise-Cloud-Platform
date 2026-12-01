@@ -1,0 +1,132 @@
+# Provisions OpenBao in the secrets namespace:
+#   1. creates a self-signed TLS certificate (once)
+#   2. deploys security/openbao/openbao.yaml
+#   3. initializes the server (once) and saves the unseal key and root token
+#      OUTSIDE the repository
+#   4. unseals it, enables KV v2 at secret/ and loads the platform-api policy
+# Local single-node setup only. Move the init file into a password manager.
+$ErrorActionPreference = "Stop"
+
+$root = Split-Path $PSScriptRoot -Parent
+Set-Location $root
+
+$keyDir  = Join-Path $env:USERPROFILE ".enterprise-platform"
+$keyFile = Join-Path $keyDir "openbao-init.json"
+$bao = @("env", "BAO_ADDR=https://127.0.0.1:8200", "BAO_CACERT=/openbao/tls/tls.crt")
+
+function Invoke-Bao {
+    param([string[]]$BaoArgs, [string]$Token)
+    $cmd = @("exec", "-n", "secrets", "openbao-0", "--") + $bao
+    if ($Token) { $cmd += "BAO_TOKEN=$Token" }
+    $cmd += "bao"
+    $cmd += $BaoArgs
+    return (& kubectl @cmd 2>$null | Out-String)
+}
+
+Write-Host "[1/6] Namespaces" -ForegroundColor Yellow
+kubectl apply -f .\security\namespaces.yaml
+if ($LASTEXITCODE -ne 0) { throw "Could not apply namespaces." }
+
+Write-Host "[2/6] TLS certificate" -ForegroundColor Yellow
+kubectl get secret openbao-tls -n secrets *> $null
+if ($LASTEXITCODE -ne 0) {
+    $openssl = Get-Command openssl -ErrorAction SilentlyContinue
+    if (-not $openssl) {
+        throw "OpenSSL is required to create the OpenBao TLS certificate. Install it (Git for Windows includes it) and reopen PowerShell."
+    }
+    $temp = Join-Path $env:TEMP ("openbao-tls-" + [guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $temp | Out-Null
+    $conf = Join-Path $temp "openssl.cnf"
+    $key  = Join-Path $temp "tls.key"
+    $cert = Join-Path $temp "tls.crt"
+    try {
+        @"
+[req]
+distinguished_name = dn
+x509_extensions = v3_req
+prompt = no
+[dn]
+CN = openbao
+[v3_req]
+subjectAltName = @alt_names
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+[alt_names]
+DNS.1 = localhost
+DNS.2 = openbao
+DNS.3 = openbao.secrets
+DNS.4 = openbao.secrets.svc
+DNS.5 = openbao.secrets.svc.cluster.local
+IP.1 = 127.0.0.1
+"@ | Set-Content -Path $conf -Encoding ascii
+
+        & $openssl.Source req -x509 -nodes -days 365 -newkey rsa:3072 -keyout $key -out $cert -config $conf
+        if ($LASTEXITCODE -ne 0) { throw "OpenSSL certificate generation failed." }
+
+        kubectl create secret generic openbao-tls -n secrets --from-file=tls.crt=$cert --from-file=tls.key=$key
+        if ($LASTEXITCODE -ne 0) { throw "Could not create the openbao-tls Secret." }
+    }
+    finally {
+        Remove-Item -Path $temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Write-Host "Created openbao-tls."
+} else {
+    Write-Host "openbao-tls already exists."
+}
+
+Write-Host "[3/6] Deploying OpenBao" -ForegroundColor Yellow
+kubectl apply -f .\security\openbao\openbao.yaml
+if ($LASTEXITCODE -ne 0) { throw "OpenBao manifest apply failed." }
+
+Write-Host "Waiting for pod openbao-0 to start (it stays NotReady until unsealed)..."
+$phase = ""
+for ($i = 0; $i -lt 60; $i++) {
+    $phase = kubectl get pod openbao-0 -n secrets -o jsonpath='{.status.phase}' 2>$null
+    if ($phase -eq "Running") { break }
+    Start-Sleep -Seconds 3
+}
+if ($phase -ne "Running") { throw "openbao-0 did not reach Running. Check: kubectl describe pod openbao-0 -n secrets" }
+
+Write-Host "[4/6] Initialization" -ForegroundColor Yellow
+$status = (Invoke-Bao @("status", "-format=json")) | ConvertFrom-Json
+if (-not $status.initialized) {
+    $init = (Invoke-Bao @("operator", "init", "-key-shares=1", "-key-threshold=1", "-format=json")) | ConvertFrom-Json
+    New-Item -ItemType Directory -Path $keyDir -Force | Out-Null
+    $init | ConvertTo-Json -Depth 5 | Set-Content -Path $keyFile -Encoding utf8
+    Write-Warning "Unseal key and root token saved to $keyFile. Move them into a password manager and do not commit them."
+    $unsealKey = $init.unseal_keys_b64[0]
+    $rootToken = $init.root_token
+} else {
+    if (-not (Test-Path $keyFile)) {
+        throw "OpenBao is already initialized but $keyFile is missing. Restore the init file or recreate the namespace with a fresh PVC."
+    }
+    $saved = Get-Content $keyFile -Raw | ConvertFrom-Json
+    $unsealKey = $saved.unseal_keys_b64[0]
+    $rootToken = $saved.root_token
+    Write-Host "Already initialized."
+}
+
+Write-Host "[5/6] Unseal" -ForegroundColor Yellow
+$status = (Invoke-Bao @("status", "-format=json")) | ConvertFrom-Json
+if ($status.sealed) {
+    $null = Invoke-Bao @("operator", "unseal", $unsealKey)
+    $status = (Invoke-Bao @("status", "-format=json")) | ConvertFrom-Json
+    if ($status.sealed) { throw "OpenBao is still sealed after unseal." }
+}
+Write-Host "OpenBao is unsealed."
+
+Write-Host "[6/6] KV v2 engine and platform-api policy" -ForegroundColor Yellow
+$mounts = Invoke-Bao @("secrets", "list", "-format=json") -Token $rootToken
+if ($mounts -notmatch '"secret/"') {
+    $null = Invoke-Bao @("secrets", "enable", "-path=secret", "-version=2", "kv") -Token $rootToken
+    Write-Host "Enabled KV v2 at secret/."
+} else {
+    Write-Host "KV engine already enabled at secret/."
+}
+
+$policy = (Get-Content .\security\policies\platform-api.hcl -Raw).TrimStart([char]0xFEFF)
+$policy | & kubectl exec -i -n secrets openbao-0 -- env @bao "BAO_TOKEN=$rootToken" bao policy write platform-api - | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Could not write the platform-api policy." }
+
+Write-Host "OpenBao is ready: TLS, file storage, unsealed, KV v2 at secret/, policy platform-api." -ForegroundColor Green
+kubectl get pods,services,pvc -n secrets

@@ -174,7 +174,7 @@ scripts/                       Windows and shell lifecycle helpers
 - API inputs are validated; artifact keys reject path traversal.
 - The demo API has no authentication and is intended only for a trusted local environment. Do not expose it publicly.
 - LocalStack state persists in a Docker volume until `make clean`.
-- Kubernetes NetworkPolicies require a CNI that enforces them. kind's default CNI is retained; install a policy-capable CNI before relying on these policies.
+- The optional security-enabled cluster profile in `kubernetes/config/kind-config.yaml` disables kindnet and installs Calico. Use `scripts/apply-security-baseline.ps1` and the live verifier in `security/BASELINE.md`; do not assume NetworkPolicy enforcement on the separate lightweight demo cluster.
 - The cluster uses one control-plane node and two workers; reduce worker count on low-memory machines if needed.
 
 ## Troubleshooting
@@ -195,4 +195,4 @@ MIT. See [LICENSE](LICENSE).
 
 ## Security baseline
 
-See [Security baseline](security/BASELINE.md) for structured application logs, database audit events, Kubernetes hardening, NetworkPolicies, CI scanning, deployment and verification instructions. The guide documents the current OpenBao development-mode and TLS limitations explicitly.
+See [Security baseline](security/BASELINE.md) for the supported Calico-enabled kind deployment, PostgreSQL persistent storage, OpenBao TLS/KV provisioning, least-privilege NetworkPolicies, live enforcement tests, and known integration boundaries.

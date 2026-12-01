@@ -1,10 +1,19 @@
+# kind cluster used by scripts/deploy-kind.* and deploy-security.ps1.
+# kind's default CNI (kindnet) does NOT enforce NetworkPolicy, so the default
+# CNI is disabled here and Calico is installed by scripts/install-calico.ps1.
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 name: enterprise-platform
+networking:
+  disableDefaultCNI: true
+  podSubnet: "192.168.0.0/16"
 nodes:
   - role: control-plane
     extraPortMappings:
-      - containerPort: 30080
+      - containerPort: 30080   # gateway HTTP redirect -> http://localhost:8080
         hostPort: 8080
+        protocol: TCP
+      - containerPort: 30443   # gateway HTTPS -> https://localhost:8443
+        hostPort: 8443
         protocol: TCP
   - role: worker

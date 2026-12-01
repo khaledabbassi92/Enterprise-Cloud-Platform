@@ -1,0 +1,194 @@
+
+===== 1. Cluster and networking =====
+kind-enterprise-platform
+
+NAME                                STATUS   ROLES           AGE   VERSION
+enterprise-platform-control-plane   Ready    control-plane   14m   v1.37.0
+enterprise-platform-worker          Ready    <none>          13m   v1.37.0
+
+NAME                READY   STATUS    RESTARTS   AGE
+calico-node-5nnzx   1/1     Running   0          7m9s
+calico-node-rl64g   1/1     Running   0          7m9s
+
+
+
+===== 2. Namespace security labels =====
+
+
+===== 3. Pod hardening - platform =====
+NAME   SA    AUTOMOUNT   NONROOT   SECCOMP   RO_FS   PRIV   ESC   DROP   IMAGE
+
+
+===== 4. Pod hardening - secrets namespace =====
+NAME   AUTOMOUNT   NONROOT   RO_FS   PRIV   DROP   IMAGE
+
+
+===== 5. RBAC bindings =====
+NAME                                                                    ROLE                                                                    SUBJECTS                                              NS
+calico-cni-plugin                                                       calico-cni-plugin                                                       calico-cni-plugin                                     kube-system
+calico-kube-controllers                                                 calico-kube-controllers                                                 calico-kube-controllers                               kube-system
+calico-node                                                             calico-node                                                             calico-node                                           kube-system
+cluster-admin                                                           cluster-admin                                                           system:masters                                        <none>
+kubeadm:apiserver-kubelet-client                                        system:kubelet-api-admin                                                kube-apiserver-kubelet-client                         <none>
+kubeadm:cluster-admins                                                  cluster-admin                                                           kubeadm:cluster-admins                                <none>
+kubeadm:get-nodes                                                       kubeadm:get-nodes                                                       system:bootstrappers:kubeadm:default-node-token       <none>
+kubeadm:kubelet-bootstrap                                               system:node-bootstrapper                                                system:bootstrappers:kubeadm:default-node-token       <none>
+kubeadm:node-autoapprove-bootstrap                                      system:certificates.k8s.io:certificatesigningrequests:nodeclient        system:bootstrappers:kubeadm:default-node-token       <none>
+kubeadm:node-autoapprove-certificate-rotation                           system:certificates.k8s.io:certificatesigningrequests:selfnodeclient    system:nodes                                          <none>
+kubeadm:node-proxier                                                    system:node-proxier                                                     kube-proxy                                            kube-system
+local-path-provisioner-bind                                             local-path-provisioner-role                                             local-path-provisioner-service-account                local-path-storage
+system:basic-user                                                       system:basic-user                                                       system:authenticated                                  <none>
+system:cluster-trust-bundle-discovery                                   system:cluster-trust-bundle-discovery                                   system:serviceaccounts                                <none>
+system:controller:attachdetach-controller                               system:controller:attachdetach-controller                               attachdetach-controller                               kube-system
+system:controller:certificate-controller                                system:controller:certificate-controller                                certificate-controller                                kube-system
+system:controller:clusterrole-aggregation-controller                    system:controller:clusterrole-aggregation-controller                    clusterrole-aggregation-controller                    kube-system
+system:controller:cronjob-controller                                    system:controller:cronjob-controller                                    cronjob-controller                                    kube-system
+system:controller:daemon-set-controller                                 system:controller:daemon-set-controller                                 daemon-set-controller                                 kube-system
+system:controller:deployment-controller                                 system:controller:deployment-controller                                 deployment-controller                                 kube-system
+system:controller:device-taint-eviction-controller                      system:controller:device-taint-eviction-controller                      device-taint-eviction-controller                      kube-system
+system:controller:disruption-controller                                 system:controller:disruption-controller                                 disruption-controller                                 kube-system
+system:controller:endpoint-controller                                   system:controller:endpoint-controller                                   endpoint-controller                                   kube-system
+system:controller:endpointslice-controller                              system:controller:endpointslice-controller                              endpointslice-controller                              kube-system
+system:controller:endpointslicemirroring-controller                     system:controller:endpointslicemirroring-controller                     endpointslicemirroring-controller                     kube-system
+system:controller:ephemeral-volume-controller                           system:controller:ephemeral-volume-controller                           ephemeral-volume-controller                           kube-system
+system:controller:expand-controller                                     system:controller:expand-controller                                     expand-controller                                     kube-system
+system:controller:generic-garbage-collector                             system:controller:generic-garbage-collector                             generic-garbage-collector                             kube-system
+system:controller:horizontal-pod-autoscaler                             system:controller:horizontal-pod-autoscaler                             horizontal-pod-autoscaler                             kube-system
+system:controller:job-controller                                        system:controller:job-controller                                        job-controller                                        kube-system
+system:controller:kube-apiserver-serving-clustertrustbundle-publisher   system:controller:kube-apiserver-serving-clustertrustbundle-publisher   kube-apiserver-serving-clustertrustbundle-publisher   kube-system
+system:controller:legacy-service-account-token-cleaner                  system:controller:legacy-service-account-token-cleaner                  legacy-service-account-token-cleaner                  kube-system
+system:controller:namespace-controller                                  system:controller:namespace-controller                                  namespace-controller                                  kube-system
+system:controller:node-controller                                       system:controller:node-controller                                       node-controller                                       kube-system
+system:controller:persistent-volume-binder                              system:controller:persistent-volume-binder                              persistent-volume-binder                              kube-system
+system:controller:pod-garbage-collector                                 system:controller:pod-garbage-collector                                 pod-garbage-collector                                 kube-system
+system:controller:podcertificaterequestcleaner                          system:controller:podcertificaterequestcleaner                          podcertificaterequestcleaner                          kube-system
+system:controller:pv-protection-controller                              system:controller:pv-protection-controller                              pv-protection-controller                              kube-system
+system:controller:pvc-protection-controller                             system:controller:pvc-protection-controller                             pvc-protection-controller                             kube-system
+system:controller:replicaset-controller                                 system:controller:replicaset-controller                                 replicaset-controller                                 kube-system
+system:controller:replication-controller                                system:controller:replication-controller                                replication-controller                                kube-system
+system:controller:resource-claim-controller                             system:controller:resource-claim-controller                             resource-claim-controller                             kube-system
+system:controller:resourcequota-controller                              system:controller:resourcequota-controller                              resourcequota-controller                              kube-system
+system:controller:root-ca-cert-publisher                                system:controller:root-ca-cert-publisher                                root-ca-cert-publisher                                kube-system
+system:controller:route-controller                                      system:controller:route-controller                                      route-controller                                      kube-system
+system:controller:selinux-warning-controller                            system:controller:selinux-warning-controller                            selinux-warning-controller                            kube-system
+system:controller:service-account-controller                            system:controller:service-account-controller                            service-account-controller                            kube-system
+system:controller:service-cidrs-controller                              system:controller:service-cidrs-controller                              service-cidrs-controller                              kube-system
+system:controller:service-controller                                    system:controller:service-controller                                    service-controller                                    kube-system
+system:controller:statefulset-controller                                system:controller:statefulset-controller                                statefulset-controller                                kube-system
+system:controller:storage-version-migrator-controller                   system:controller:storage-version-migrator-controller                   storage-version-migrator-controller                   kube-system
+system:controller:ttl-after-finished-controller                         system:controller:ttl-after-finished-controller                         ttl-after-finished-controller                         kube-system
+system:controller:ttl-controller                                        system:controller:ttl-controller                                        ttl-controller                                        kube-system
+system:controller:validatingadmissionpolicy-status-controller           system:controller:validatingadmissionpolicy-status-controller           validatingadmissionpolicy-status-controller           kube-system
+system:controller:volumeattributesclass-protection-controller           system:controller:volumeattributesclass-protection-controller           volumeattributesclass-protection-controller           kube-system
+system:coredns                                                          system:coredns                                                          coredns                                               kube-system
+system:discovery                                                        system:discovery                                                        system:authenticated                                  <none>
+system:kube-controller-manager                                          system:kube-controller-manager                                          system:kube-controller-manager                        <none>
+system:kube-dns                                                         system:kube-dns                                                         kube-dns                                              kube-system
+system:kube-scheduler                                                   system:kube-scheduler                                                   system:kube-scheduler                                 <none>
+system:monitoring                                                       system:monitoring                                                       system:monitoring                                     <none>
+system:node                                                             system:node                                                             <none>                                                <none>
+system:node-proxier                                                     system:node-proxier                                                     system:kube-proxy                                     <none>
+system:public-info-viewer                                               system:public-info-viewer                                               system:authenticated,system:unauthenticated           <none>
+system:service-account-issuer-discovery                                 system:service-account-issuer-discovery                                 system:serviceaccounts                                <none>
+system:volume-scheduler                                                 system:volume-scheduler                                                 system:kube-scheduler                                 <none>
+
+NAMESPACE            NAME                                                ROLE                                                  AGE
+kube-public          kubeadm:bootstrap-signer-clusterinfo                Role/kubeadm:bootstrap-signer-clusterinfo             14m
+kube-public          system:controller:bootstrap-signer                  Role/system:controller:bootstrap-signer               14m
+kube-system          kube-proxy                                          Role/kube-proxy                                       14m
+kube-system          kubeadm:kubelet-config                              Role/kubeadm:kubelet-config                           14m
+kube-system          kubeadm:nodes-kubeadm-config                        Role/kubeadm:nodes-kubeadm-config                     14m
+kube-system          system::extension-apiserver-authentication-reader   Role/extension-apiserver-authentication-reader        14m
+kube-system          system::leader-locking-kube-controller-manager      Role/system::leader-locking-kube-controller-manager   14m
+kube-system          system::leader-locking-kube-scheduler               Role/system::leader-locking-kube-scheduler            14m
+kube-system          system:controller:bootstrap-signer                  Role/system:controller:bootstrap-signer               14m
+kube-system          system:controller:cloud-provider                    Role/system:controller:cloud-provider                 14m
+kube-system          system:controller:token-cleaner                     Role/system:controller:token-cleaner                  14m
+local-path-storage   local-path-provisioner-bind                         Role/local-path-provisioner-role                      13m
+
+
+===== 6. Required secrets (key names only) =====
+
+
+
+
+===== 7. OpenBao - dev mode off, sealed state, KV, policy =====
+
+
+
+
+
+===== 8. Gateway TLS certificate (dates and SANs only) =====
+
+
+===== 9. Edge - HTTP redirect and HTTPS reachability =====
+http 8080: 000
+
+https 8443: 000
+
+
+===== 10. API authentication and exposure =====
+/security/me (no token): 000
+
+/security/admin (no token): 000
+
+/security/users POST (no token): 000
+
+/api/v1/items (no token): 000
+
+/docs: 000
+
+
+===== 11. Network isolation tests =====
+
+Test                                          Expected Actual         Result
+----                                          -------- ------         ------
+gateway -> api:8000                           allow    blocked/failed FAIL  
+api -> postgres:5432                          allow    blocked/failed FAIL  
+api -> redis:6379                             allow    blocked/failed FAIL  
+api -> openbao:8200                           allow    blocked/failed FAIL  
+unlabeled platform pod -> api:8000            deny     blocked/failed PASS  
+unlabeled platform pod -> postgres:5432       deny     blocked/failed PASS  
+unlabeled platform pod -> redis:6379          deny     blocked/failed PASS  
+unlabeled platform pod -> openbao:8200        deny     blocked/failed PASS  
+default-namespace pod -> api:8000             deny     blocked/failed PASS  
+default-namespace pod -> postgres:5432        deny     blocked/failed PASS  
+default-namespace pod -> redis:6379           deny     blocked/failed PASS  
+default-namespace pod -> openbao:8200         deny     blocked/failed PASS  
+host http://localhost:8080 redirects to HTTPS 301      000            FAIL  
+host https://localhost:8443 reaches API       200      000            FAIL  
+
+
+
+CNI: Calico (calico-node present)
+6 of 14 checks FAILED.
+Evidence written to C:\Users\khaled\Desktop\projects\Enterprise-Cloud-Platform\evidence\security\network-policy-tests.md
+
+
+===== 12. API unit tests =====
+
+=================================== ERRORS ====================================
+__________ ERROR collecting platform/api/tests/test_security_auth.py __________
+ImportError while importing test module 'C:\Users\khaled\Desktop\projects\Enterprise-Cloud-Platform\platform\api\tests\test_security_auth.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+..\..\..\AppData\Local\Python\pythoncore-3.14-64\Lib\importlib\__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+platform\api\tests\test_security_auth.py:11: in <module>
+    from app.security import (
+E   ModuleNotFoundError: No module named 'app.security'
+============================== warnings summary ===============================
+..\..\..\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\starlette\testclient.py:45
+  C:\Users\khaled\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\starlette\testclient.py:45: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+ERROR platform/api/tests/test_security_auth.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+1 warning, 1 error in 9.23s
+
+
+===== 13. Static scans (skipped if not installed) =====
+checkov not installed - skipped

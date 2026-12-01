@@ -8,6 +8,8 @@ if ($clusters -notcontains "enterprise-platform") {
     if ($LASTEXITCODE -ne 0) { throw "kind cluster creation failed." }
 }
 
+& .\scripts\install-calico.ps1 -ClusterName enterprise-platform
+
 docker build -t enterprise-platform-api:local .
 if ($LASTEXITCODE -ne 0) { throw "Container build failed." }
 
