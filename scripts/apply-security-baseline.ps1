@@ -71,11 +71,17 @@ if ($context -ne "kind-$ClusterName") {
     throw "Current kubectl context is '$context'. Select kind-$ClusterName before deploying."
 }
 
-Write-Host '[1/9] Checking cluster and installing persistent local storage...' -ForegroundColor Cyan
-& kubectl get nodes
-if ($LASTEXITCODE -ne 0) { throw 'Kubernetes cluster is not reachable.' }
-& .\scripts\install-local-path.ps1
+Write-Host '[1/9] Installing Calico and persistent local storage...' -ForegroundColor Cyan
+
 & .\scripts\install-calico.ps1 -ClusterName $ClusterName
+if ($LASTEXITCODE -ne 0) {
+    throw 'Calico installation failed.'
+}
+
+& .\scripts/install-local-path.ps1
+if ($LASTEXITCODE -ne 0) {
+    throw 'Local-path storage installation failed.'
+}
 
 Write-Host '[2/9] Applying namespaces and service account...' -ForegroundColor Cyan
 & kubectl apply -f .\security\namespaces.yaml

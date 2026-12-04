@@ -69,23 +69,24 @@ try {
 		throw "Kubernetes cluster creation failed."
 	}
 
-    # 3. Apply the complete security baseline.
-    $BaselineScript = Join-Path $Root "apply-security-baseline.ps1"
+	# 3. Apply the complete security baseline.
+	$BaselineScript = Join-Path $Root "scripts\apply-security-baseline.ps1"
 
-    $BaselineArguments = @("-ClusterName", $ClusterName)
+	$BaselineArguments = @{
+		ClusterName = $ClusterName
+		SkipBuild = $SkipBuild
+		SkipNetworkTests = $SkipNetworkTests
+	}
 
-    if ($SkipBuild) {
-        $BaselineArguments += "-SkipBuild"
-    }
-
-    if ($SkipNetworkTests) {
-        $BaselineArguments += "-SkipNetworkTests"
-    }
-
-    Invoke-DeploymentStep `
-        -Name "Deploying security baseline" `
-        -ScriptPath $BaselineScript `
-        -Arguments $BaselineArguments
+	Invoke-DeploymentStep `
+		-Name "Deploying security baseline" `
+		-ScriptPath $BaselineScript `
+		-Arguments @(
+			"-ClusterName", $ClusterName
+		) + @(
+			if ($SkipBuild) { "-SkipBuild" }
+			if ($SkipNetworkTests) { "-SkipNetworkTests" }
+		)
 
     # 4. Verify cluster context.
     Write-Step "Verifying Kubernetes deployment"
