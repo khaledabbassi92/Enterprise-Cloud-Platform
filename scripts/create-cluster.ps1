@@ -1,4 +1,3 @@
-
 [CmdletBinding()]
 param(
     [string]$ClusterName = "enterprise-platform"
@@ -10,79 +9,86 @@ $Root = Split-Path $PSScriptRoot -Parent
 $Config = Join-Path $Root "kubernetes\config\kind-config.yaml"
 
 try {
-    Write-Host "`n========================================" -ForegroundColor Cyan
-    Write-Host " KUBERNETES CLUSTER SETUP"
-    Write-Host "========================================`n"
+    Write-Host "`n[1/4] Checking existing clusters..." -ForegroundColor Cyan
 
-    if (-not (Test-Path $Config)) {
-        throw "Kind configuration not found: $Config"
+    # Query Kind without treating stderr output or an empty cluster list as fatal.
+    $ExistingClusters = @()
+    $PreviousErrorActionPreference = $ErrorActionPreference
+
+    try {
+        $ErrorActionPreference = "Continue"
+        $Output = @(& kind get clusters 2>&1)
+        $KindExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $PreviousErrorActionPreference
     }
 
-    # Check existing clusters. An empty result is normal on a fresh machine.
-    $ExistingClusters = @(kind get clusters 2>$null)
+    $Lines = @(
+        $Output |
+        ForEach-Object { "$_".Trim() } |
+        Where-Object { $_ }
+    )
 
-    if ($LASTEXITCODE -ne 0) {
-        throw "Unable to query Kind clusters."
+    if ($KindExitCode -eq 0) {
+        $ExistingClusters = @(
+            $Lines | Where-Object { $_ -ne "No kind clusters found." }
+        )
+    }
+    elseif ($Lines -notcontains "No kind clusters found.") {
+        throw "Failed to list kind clusters: $($Lines -join ' ')"
     }
 
     if ($ExistingClusters -contains $ClusterName) {
-        Write-Host "[OK] Cluster '$ClusterName' already exists." -ForegroundColor Green
+        Write-Host "Cluster '$ClusterName' already exists." -ForegroundColor Green
     }
     else {
-        Write-Host "[INFO] No existing '$ClusterName' cluster. Creating it..." -ForegroundColor Yellow
+        Write-Host "Cluster '$ClusterName' not found. Creating it..." -ForegroundColor Yellow
 
-        kind create cluster `
+        if (-not (Test-Path $Config)) {
+            throw "Kind configuration not found: $Config"
+        }
+
+        & kind create cluster `
             --name $ClusterName `
             --config $Config `
             --wait 5m
 
         if ($LASTEXITCODE -ne 0) {
-            throw "Kind cluster creation failed."
+            throw "Kind cluster creation failed with exit code $LASTEXITCODE."
         }
 
-        Write-Host "[OK] Cluster created." -ForegroundColor Green
+        Write-Host "Cluster created successfully." -ForegroundColor Green
     }
 
-    # Select the cluster context.
-    kubectl config use-context "kind-$ClusterName"
+    Write-Host "`n[2/4] Selecting Kubernetes context..." -ForegroundColor Cyan
+
+    & kubectl config use-context "kind-$ClusterName"
 
     if ($LASTEXITCODE -ne 0) {
-        throw "Unable to select Kubernetes context."
+        throw "Failed to select Kubernetes context."
     }
 
-    # Wait for Kubernetes API, not node readiness.
-    # With disableDefaultCNI=true, nodes may remain NotReady until Calico is installed.
-    $ApiReady = $false
+    Write-Host "`n[3/4] Verifying cluster..." -ForegroundColor Cyan
 
-    for ($i = 1; $i -le 30; $i++) {
-        kubectl cluster-info *> $null
-
-        if ($LASTEXITCODE -eq 0) {
-            $ApiReady = $true
-            break
-        }
-
-        Start-Sleep -Seconds 5
-    }
-
-    if (-not $ApiReady) {
-        throw "Kubernetes API did not become available."
-    }
-
-    Write-Host "[OK] Kubernetes API is responding." -ForegroundColor Green
-
-    Write-Host "`nCluster nodes:"
-    kubectl get nodes -o wide
+    & kubectl cluster-info
 
     if ($LASTEXITCODE -ne 0) {
-        throw "Unable to retrieve cluster nodes."
+        throw "Cluster is not responding."
     }
 
-    Write-Host "`n[OK] Cluster setup completed." -ForegroundColor Green
-    exit 0
+    Write-Host "`n[4/4] Checking nodes..." -ForegroundColor Cyan
+
+    & kubectl get nodes
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Unable to retrieve Kubernetes nodes."
+    }
+
+    Write-Host "`nCLUSTER SETUP COMPLETE" -ForegroundColor Green
 }
 catch {
     Write-Host "`nCLUSTER SETUP FAILED" -ForegroundColor Red
     Write-Host $_.Exception.Message -ForegroundColor Red
-    exit 1
+    throw
 }
