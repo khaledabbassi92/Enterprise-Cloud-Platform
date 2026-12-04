@@ -1,4 +1,3 @@
-
 [CmdletBinding()]
 param(
     [string]$ClusterName = "enterprise-platform",
@@ -17,6 +16,7 @@ $OpenBaoRecoveryFile = Join-Path $CredentialDir "openbao-init.json"
 
 function Write-Step {
     param([string]$Message)
+
     Write-Host ""
     Write-Host "==================================================" -ForegroundColor DarkGray
     Write-Host " $Message" -ForegroundColor Cyan
@@ -52,51 +52,54 @@ try {
     # 1. Check local machine requirements.
     Invoke-DeploymentStep `
         -Name "Checking prerequisites" `
-        -ScriptPath (Join-Path $Root "scripts/check-prerequisites.ps1")
+        -ScriptPath (Join-Path $Root "scripts\check-prerequisites.ps1")
 
     # 2. Create or reuse the Kind cluster.
-	Write-Step "Creating or reusing Kubernetes cluster"
+    Write-Step "Creating or reusing Kubernetes cluster"
 
-	$CreateClusterScript = Join-Path $Root "scripts/create-cluster.ps1"
+    $CreateClusterScript = Join-Path $Root "scripts\create-cluster.ps1"
 
-	if (-not (Test-Path $CreateClusterScript)) {
-		throw "Required script not found: $CreateClusterScript"
-	}
+    if (-not (Test-Path $CreateClusterScript)) {
+        throw "Required script not found: $CreateClusterScript"
+    }
 
-	& $CreateClusterScript -ClusterName $ClusterName
+    & $CreateClusterScript -ClusterName $ClusterName
 
-	if ($LASTEXITCODE -ne 0) {
-		throw "Kubernetes cluster creation failed."
-	}
+    if ($LASTEXITCODE -ne 0) {
+        throw "Kubernetes cluster creation failed."
+    }
 
-	# 3. Apply the complete security baseline.
-	$BaselineScript = Join-Path $Root "scripts\apply-security-baseline.ps1"
+    # 3. Apply the complete security baseline.
+    $BaselineScript = Join-Path $Root "scripts\apply-security-baseline.ps1"
 
-	$BaselineArguments = @{
-		ClusterName = $ClusterName
-		SkipBuild = $SkipBuild
-		SkipNetworkTests = $SkipNetworkTests
-	}
+    if (-not (Test-Path $BaselineScript)) {
+        throw "Required script not found: $BaselineScript"
+    }
 
-	Invoke-DeploymentStep `
-		-Name "Deploying security baseline" `
-		-ScriptPath $BaselineScript `
-		-Arguments @(
-			"-ClusterName", $ClusterName
-		) + @(
-			if ($SkipBuild) { "-SkipBuild" }
-			if ($SkipNetworkTests) { "-SkipNetworkTests" }
-		)
+    Write-Step "Deploying security baseline"
+
+    $BaselineParams = @{ ClusterName = $ClusterName }
+
+    if ($SkipBuild)        { $BaselineParams["SkipBuild"] = $true }
+    if ($SkipNetworkTests) { $BaselineParams["SkipNetworkTests"] = $true }
+
+    & $BaselineScript @BaselineParams
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Step failed: Deploying security baseline (exit code: $LASTEXITCODE)"
+    }
 
     # 4. Verify cluster context.
     Write-Step "Verifying Kubernetes deployment"
 
     kubectl config use-context "kind-$ClusterName"
+
     if ($LASTEXITCODE -ne 0) {
         throw "Unable to select Kubernetes context."
     }
 
     kubectl cluster-info
+
     if ($LASTEXITCODE -ne 0) {
         throw "Kubernetes API is not responding."
     }
@@ -105,16 +108,19 @@ try {
     Write-Step "Checking workload status"
 
     kubectl get nodes -o wide
+
     if ($LASTEXITCODE -ne 0) {
         throw "Unable to retrieve Kubernetes nodes."
     }
 
     kubectl get deployments,statefulsets -n platform
+
     if ($LASTEXITCODE -ne 0) {
         throw "Unable to retrieve platform workloads."
     }
 
     kubectl get pods -n platform -o wide
+
     if ($LASTEXITCODE -ne 0) {
         throw "Unable to retrieve platform pods."
     }
@@ -163,8 +169,10 @@ catch {
     Write-Host ""
     Write-Host "DEPLOYMENT FAILED" -ForegroundColor Red
     Write-Host $_.Exception.Message -ForegroundColor Red
+
     Write-Host ""
     Write-Host "Inspect the failed step, fix the error, then rerun:" -ForegroundColor Yellow
     Write-Host "  .\bootstrap.ps1 -ClusterName $ClusterName"
+
     exit 1
 }
