@@ -118,10 +118,22 @@ if (-not $bootstrapAdminPassword) { $bootstrapAdminPassword = $stored.bootstrap_
 if (-not $bootstrapAdminPassword) { $bootstrapAdminPassword = New-RandomSecret -Bytes 32 }
 
 $credentials = [ordered]@{
+    postgres_db                = 'platform'
+    postgres_user              = 'platform'
     postgres_password          = $dbPassword
     redis_password             = $redisPassword
     jwt_secret                 = $jwtSecret
     bootstrap_admin_password   = $bootstrapAdminPassword
+}
+$credentials | ConvertTo-Json | Set-Content -Path $credentialFile -Encoding UTF8
+
+Apply-Secret -Name 'platform-secrets' -Namespace 'platform' -Values @{
+    POSTGRES_DB              = 'platform'
+    POSTGRES_USER            = 'platform'
+    POSTGRES_PASSWORD        = $dbPassword
+    REDIS_PASSWORD           = $redisPassword
+    JWT_SECRET               = $jwtSecret
+    BOOTSTRAP_ADMIN_PASSWORD = $bootstrapAdminPassword
 }
 $credentials | ConvertTo-Json | Set-Content -Path $credentialFile -Encoding UTF8
 
