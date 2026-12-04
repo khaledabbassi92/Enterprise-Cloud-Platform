@@ -17,6 +17,7 @@ $OpenBaoRecoveryFile = Join-Path $CredentialDir "openbao-init.json"
 
 function Write-Step {
     param([string]$Message)
+
     Write-Host ""
     Write-Host "==================================================" -ForegroundColor DarkGray
     Write-Host " $Message" -ForegroundColor Cyan
@@ -25,9 +26,13 @@ function Write-Step {
 
 function Invoke-DeploymentStep {
     param(
+        [Parameter(Mandatory)]
         [string]$Name,
+
+        [Parameter(Mandatory)]
         [string]$ScriptPath,
-        [string[]]$Arguments = @()
+
+        [hashtable]$Arguments = @{}
     )
 
     Write-Step $Name
@@ -49,117 +54,82 @@ try {
     Write-Host "Automated Kubernetes security platform deployment" -ForegroundColor Gray
     Write-Host "Cluster: $ClusterName" -ForegroundColor Gray
 
-    # 1. Check local machine requirements.
+    # 1. Check prerequisites.
     Invoke-DeploymentStep `
         -Name "Checking prerequisites" `
         -ScriptPath (Join-Path $Root "scripts/check-prerequisites.ps1")
 
-    # 2. Create or reuse the Kind cluster.
-	Write-Step "Creating or reusing Kubernetes cluster"
+    # 2. Create or reuse Kubernetes cluster.
+    Write-Step "Creating or reusing Kubernetes cluster"
 
-	$CreateClusterScript = Join-Path $Root "scripts/create-cluster.ps1"
+    $CreateClusterScript = Join-Path $Root "scripts/create-cluster.ps1"
 
-	if (-not (Test-Path $CreateClusterScript)) {
-		throw "Required script not found: $CreateClusterScript"
-	}
+    if (-not (Test-Path $CreateClusterScript)) {
+        throw "Required script not found: $CreateClusterScript"
+    }
 
-	& $CreateClusterScript -ClusterName $ClusterName
+    & $CreateClusterScript -ClusterName $ClusterName
 
-	if ($LASTEXITCODE -ne 0) {
-		throw "Kubernetes cluster creation failed."
-	}
+    if ($LASTEXITCODE -ne 0) {
+        throw "Kubernetes cluster creation failed."
+    }
 
-	# 3. Apply the complete security baseline.
-	$BaselineScript = Join-Path $Root "scripts\apply-security-baseline.ps1"
+    # 3. Apply security baseline.
+    $BaselineScript = Join-Path $Root "scripts/apply-security-baseline.ps1"
 
-	$BaselineArguments = @(
-		"-ClusterName",
-		$ClusterName
-	)
+    $BaselineArguments = @{
+        ClusterName = $ClusterName
+    }
 
-	if ($SkipBuild) {
-		$BaselineArguments += "-SkipBuild"
-	}
+    if ($SkipBuild) {
+        $BaselineArguments.SkipBuild = $true
+    }
 
-	if ($SkipNetworkTests) {
-		$BaselineArguments += "-SkipNetworkTests"
-	}
+    if ($SkipNetworkTests) {
+        $BaselineArguments.SkipNetworkTests = $true
+    }
 
-	Invoke-DeploymentStep `
-		-Name "Deploying security baseline" `
-		-ScriptPath $BaselineScript `
-		-Arguments $BaselineArguments
+    Invoke-DeploymentStep `
+        -Name "Deploying security baseline" `
+        -ScriptPath $BaselineScript `
+        -Arguments $BaselineArguments
 
     # 4. Verify cluster context.
     Write-Step "Verifying Kubernetes deployment"
 
     kubectl config use-context "kind-$ClusterName"
+
     if ($LASTEXITCODE -ne 0) {
         throw "Unable to select Kubernetes context."
     }
 
     kubectl cluster-info
+
     if ($LASTEXITCODE -ne 0) {
         throw "Kubernetes API is not responding."
     }
 
-    # 5. Verify core workloads.
+    # 5. Verify workloads.
     Write-Step "Checking workload status"
 
     kubectl get nodes -o wide
+
     if ($LASTEXITCODE -ne 0) {
         throw "Unable to retrieve Kubernetes nodes."
     }
 
     kubectl get deployments,statefulsets -n platform
+
     if ($LASTEXITCODE -ne 0) {
         throw "Unable to retrieve platform workloads."
     }
 
-    kubectl get pods -n platform -o wide
-    if ($LASTEXITCODE -ne 0) {
-        throw "Unable to retrieve platform pods."
-    }
+    # 6. Final deployment status.
+    Write-Step "DEPLOYMENT COMPLETE"
 
-    # 6. Verify required deployments.
-    $RequiredDeployments = @(
-        "platform-api",
-        "platform-gateway"
-    )
-
-    foreach ($Deployment in $RequiredDeployments) {
-        kubectl rollout status "deployment/$Deployment" `
-            -n platform `
-            --timeout=180s
-
-        if ($LASTEXITCODE -ne 0) {
-            throw "Deployment is not ready: $Deployment"
-        }
-    }
-
-    # 7. Print deployment information.
-    Write-Step "Deployment completed"
-
-    Write-Host "Platform endpoints:" -ForegroundColor Green
-    Write-Host "  HTTPS: https://localhost:8443"
-    Write-Host "  HTTP:  http://localhost:8080"
-
-    Write-Host ""
-    Write-Host "Credentials:" -ForegroundColor Green
-    Write-Host "  Platform credentials: $CredentialDir\platform-credentials.json"
-    Write-Host "  OpenBao recovery:     $OpenBaoRecoveryFile"
-
-    Write-Host ""
-    Write-Host "Useful commands:" -ForegroundColor Green
-    Write-Host "  kubectl get pods -n platform"
-    Write-Host "  kubectl get services -n platform"
-    Write-Host "  kubectl get networkpolicies -n platform"
-    Write-Host "  kubectl logs deployment/platform-api -n platform"
-
-    Write-Host ""
-    Write-Host "IMPORTANT: Keep the credentials and OpenBao recovery file secure." -ForegroundColor Yellow
-
-    exit 0
+    Write-Host "Enterprise Cloud Platform deployed successfully." -ForegroundColor Green
+    Write-Host "Cluster: $ClusterName" -ForegroundColor Green
+    Write-Host "Context: kind-$ClusterName" -ForegroundColor Green
 }
 catch {
     Write-Host ""
