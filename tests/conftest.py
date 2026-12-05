@@ -19,8 +19,8 @@ for _name in [m for m in sys.modules if m == "app" or m.startswith("app.")]:
 for variable in ("OPENBAO_ADDR", "OPENBAO_ROLE_ID", "OPENBAO_SECRET_ID"):
     os.environ.pop(variable, None)
 
-import pytest
 from fastapi.testclient import TestClient
+import pytest
 
 from app.main import create_app
 
