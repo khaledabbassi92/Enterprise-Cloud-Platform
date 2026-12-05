@@ -15,3 +15,5 @@ The following Terraform checks are excluded because this Terraform stack targets
 These are explicit scope exceptions, not claims that the controls are unnecessary in production. A production AWS deployment must remove these exceptions and implement the corresponding controls before release.
 
 The Kubernetes image-digest exceptions apply only to version-tagged upstream images and the locally loaded kind API image. Update upstream image tags deliberately and replace the exceptions with immutable digests before using this platform as a production deployment.
+
+The Checkov Kubernetes exceptions are limited to `CKV_K8S_15` (the locally loaded kind image must use `IfNotPresent`), `CKV_K8S_40` (the upstream PostgreSQL and OpenBao images require their documented non-root UIDs), and `CKV_K8S_43` (this local lab uses version-tagged upstream images rather than registry digests). The remaining workloads are explicitly configured with non-root identities, restricted capabilities, read-only root filesystems where supported, and mounted Secret files.
