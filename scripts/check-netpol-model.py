@@ -2,6 +2,7 @@
 """Offline NetworkPolicy evaluator for Enterprise Cloud Platform."""
 
 import sys
+
 import yaml
 
 with open("security/networkpolicies.yaml", encoding="utf-8") as f:
