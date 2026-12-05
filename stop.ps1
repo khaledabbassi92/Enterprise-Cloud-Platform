@@ -107,6 +107,10 @@ try {
     }
 
     if ($Mode -in @('LocalStack', 'All')) {
+        & docker compose version | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Docker Compose v2 is required to stop LocalStack mode.'
+        }
         Stop-LocalStackPlatform
     }
 
