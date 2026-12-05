@@ -72,21 +72,23 @@ try {
 	# 3. Apply the complete security baseline.
 	$BaselineScript = Join-Path $Root "scripts\apply-security-baseline.ps1"
 
-	$BaselineArguments = @{
-		ClusterName = $ClusterName
-		SkipBuild = $SkipBuild
-		SkipNetworkTests = $SkipNetworkTests
+	$BaselineArguments = @(
+		"-ClusterName",
+		$ClusterName
+	)
+
+	if ($SkipBuild) {
+		$BaselineArguments += "-SkipBuild"
+	}
+
+	if ($SkipNetworkTests) {
+		$BaselineArguments += "-SkipNetworkTests"
 	}
 
 	Invoke-DeploymentStep `
 		-Name "Deploying security baseline" `
 		-ScriptPath $BaselineScript `
-		-Arguments @(
-			"-ClusterName", $ClusterName
-		) + @(
-			if ($SkipBuild) { "-SkipBuild" }
-			if ($SkipNetworkTests) { "-SkipNetworkTests" }
-		)
+		-Arguments $BaselineArguments
 
     # 4. Verify cluster context.
     Write-Step "Verifying Kubernetes deployment"
