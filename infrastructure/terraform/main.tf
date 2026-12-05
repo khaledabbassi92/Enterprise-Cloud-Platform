@@ -54,9 +54,9 @@ resource "aws_dynamodb_table" "platform_metadata" {
 
 resource "aws_sqs_queue" "platform_events" {
   name                      = "${var.project_name}-events"
-  message_retention_seconds  = 345600
+  message_retention_seconds = 345600
   visibility_timeout_seconds = 30
-  sqs_managed_sse_enabled   = true
+  sqs_managed_sse_enabled    = true
 
   tags = {
     Project     = var.project_name
