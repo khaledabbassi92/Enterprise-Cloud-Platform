@@ -29,3 +29,8 @@ openbao-init.json
 platform-credentials.json
 *.crt
 *.p12
+
+# Local credentials and generated secret material
+keys.txt
+*.tfvars
+!*.tfvars.example
