@@ -17,6 +17,9 @@ kind: Service
 metadata:
   name: postgres
   namespace: platform
+  annotations:
+    checkov.io/skip1: "CKV_K8S_40=The official postgres:17-alpine image uses its documented non-root UID 70."
+    checkov.io/skip2: "CKV_K8S_43=This local lab pins an upstream version tag; production must use an immutable digest."
 spec:
   clusterIP: None
   selector:
@@ -27,8 +30,6 @@ spec:
       targetPort: postgres
       protocol: TCP
 ---
-#checkov:skip=CKV_K8S_40:Official postgres:17-alpine image uses its fixed non-root UID 70.
-#checkov:skip=CKV_K8S_43:Version-pinned upstream image; update the tag deliberately with each release.
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
