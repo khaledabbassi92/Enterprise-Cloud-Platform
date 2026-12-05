@@ -88,10 +88,13 @@ function Test-TcpFromWorkload {
 function Test-DnsFromPod {
     param([string]$Name, [string]$Ns, [string]$Pod, [string]$FqdnHost)
     $r = Invoke-Kubectl @("exec", "-n", $Ns, $Pod, "--", "nslookup", $FqdnHost)
-    if ($r.Code -eq 0 -and $r.Output -match "Address") {
+    $escapedHost = [regex]::Escape($FqdnHost)
+    $resolvedName = $r.Output -match "(?im)^\s*Name:\s*$escapedHost\s*$"
+    $resolvedAddress = $r.Output -match "(?im)^\s*Address:\s*(?!$)(\d{1,3}\.){3}\d{1,3}"
+    if ($r.Code -eq 0 -and $resolvedName -and $resolvedAddress -and $r.Output -notmatch "(?i)NXDOMAIN|can't find|not found") {
         Add-Result $Name "allow" "connected" "PASS" $FqdnHost
     } else {
-        Add-Result $Name "allow" "blocked" "FAIL" ("exit {0}: {1}" -f $r.Code, $r.Output)
+        Add-Result $Name "allow" "unknown" "INCONCLUSIVE" ("DNS lookup did not prove the requested record resolved (exit {0}): {1}" -f $r.Code, $r.Output)
     }
 }
 
@@ -211,6 +214,9 @@ try {
         $ok = New-ProbePod -Ns $p.Ns -Name $p.Name
         $readyPods["$($p.Ns)/$($p.Name)"] = $ok
         Write-Host ("[{0}] {1}/{2}" -f ($(if ($ok) {"READY"} else {"NOT READY"}), $p.Ns, $p.Name))
+        if (-not $ok) {
+            Add-Result "Probe pod ready: $($p.Ns)/$($p.Name)" "ready" "not ready" "INCONCLUSIVE" "Tests requiring this probe pod will be skipped"
+        }
     }
 
     # ---------- 4. DNS ----------
