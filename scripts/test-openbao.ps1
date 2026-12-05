@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $script:LastBaoExitCode = 0
 
 function Invoke-Bao {
@@ -13,7 +13,14 @@ function Invoke-Bao {
     if ($Token) { $cmd += "BAO_TOKEN=$Token" }
     $cmd += 'bao'
     $cmd += $BaoArgs
-    $output = (& kubectl @cmd 2>&1 | Out-String).Trim()
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $output = (& kubectl @cmd 2>&1 | Out-String).Trim()
+    }
+    finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
     $script:LastBaoExitCode = $LASTEXITCODE
     if ($script:LastBaoExitCode -ne 0 -and -not $AllowNonZero) {
         throw "OpenBao command failed ($($script:LastBaoExitCode)): $output"
@@ -36,8 +43,8 @@ if (-not $status.initialized -or $status.sealed) {
 $authText = (& kubectl get secret platform-api-openbao-auth -n platform -o json 2>$null | Out-String).Trim()
 if (-not $authText) { throw 'Kubernetes Secret platform-api-openbao-auth is missing.' }
 $authSecret = $authText | ConvertFrom-Json
-$roleId = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($authSecret.data.role_id))
-$secretId = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($authSecret.data.secret_id))
+$roleId = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($authSecret.data.OPENBAO_ROLE_ID))
+$secretId = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($authSecret.data.OPENBAO_SECRET_ID))
 if (-not $roleId -or -not $secretId) { throw 'OpenBao AppRole credentials are incomplete.' }
 
 $marker = [guid]::NewGuid().ToString('N')

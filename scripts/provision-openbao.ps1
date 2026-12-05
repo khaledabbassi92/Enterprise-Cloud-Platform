@@ -6,20 +6,31 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$root = Split-Path $PSScriptRoot -Parent
-Set-Location $root
+$Root = Split-Path $PSScriptRoot -Parent
+Set-Location $Root
 
-$keyFile = Join-Path $root 'openbao-init.json'
+$Namespace = 'secrets'
+$Pod = 'openbao-0'
+$Container = 'openbao'
 
-$namespace = 'secrets'
-$pod = 'openbao-0'
-$container = 'openbao'
+$CredentialDirectory = Join-Path $env:USERPROFILE '.enterprise-platform'
+$RecoveryFile = Join-Path $CredentialDirectory 'openbao-init.json'
 
-$baoEnv = @(
-    'env'
-    'BAO_ADDR=https://127.0.0.1:8200'
-    'BAO_CACERT=/openbao/tls/tls.crt'
-)
+New-Item -ItemType Directory -Path $CredentialDirectory -Force |
+    Out-Null
+
+function Invoke-Kubectl {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$Arguments
+    )
+
+    & kubectl @Arguments
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "kubectl failed: $($Arguments -join ' ')"
+    }
+}
 
 function Invoke-Bao {
     param(
@@ -31,79 +42,60 @@ function Invoke-Bao {
         [switch]$AllowNonZero
     )
 
-    $command = @(
-        'exec', '-n', $namespace, $pod,
-        '-c', $container, '--'
-    ) + $baoEnv
+    $Arguments = @(
+        'exec',
+        '-n', $Namespace,
+        $Pod,
+        '-c', $Container,
+        '--',
+        'env',
+        'BAO_ADDR=https://127.0.0.1:8200',
+        'BAO_CACERT=/openbao/tls/tls.crt'
+    )
 
     if ($Token) {
-        $command += "BAO_TOKEN=$Token"
+        $Arguments += "BAO_TOKEN=$Token"
     }
 
-    $command += 'bao'
-    $command += $BaoArgs
+    $Arguments += 'bao'
+    $Arguments += $BaoArgs
 
-    for ($attempt = 1; $attempt -le 10; $attempt++) {
-        $stderrFile = Join-Path $env:TEMP (
-            'openbao-stderr-' + [guid]::NewGuid().ToString('N') + '.txt'
-        )
+    $PreviousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
 
-        $previousPreference = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
+    try {
+        $Output = & kubectl @Arguments 2>&1
+        $ExitCode = $LASTEXITCODE
+        $Text = ($Output | Out-String).Trim()
 
-        try {
-            $stdout = & kubectl @command 2> $stderrFile
-            $exitCode = $LASTEXITCODE
-
-            $stderr = ''
-            if (Test-Path $stderrFile) {
-                $stderr = Get-Content $stderrFile -Raw
-            }
-
-            $output = ($stdout | Out-String).Trim()
-
-            if ($exitCode -eq 0 -or $AllowNonZero) {
-                return $output
-            }
-
-            $combined = "$output`n$stderr"
-
-            if (
-                $combined -match 'container not found|unable to upgrade connection|container is not running|pod not found|is terminating'
-            ) {
-                if ($attempt -lt 10) {
-                    Start-Sleep -Seconds 3
-                    continue
-                }
-            }
-
-            throw "OpenBao command failed ($exitCode).`n$combined"
+        if ($ExitCode -ne 0 -and -not $AllowNonZero) {
+            throw "OpenBao command failed ($ExitCode):`n$Text"
         }
-        finally {
-            $ErrorActionPreference = $previousPreference
-            Remove-Item $stderrFile -Force -ErrorAction SilentlyContinue
-        }
+
+        return $Text
     }
-
-    throw 'Could not execute commands inside the OpenBao container.'
+    finally {
+        $ErrorActionPreference = $PreviousPreference
+    }
 }
 
 function New-OpenBaoCertificate {
-    $openssl = Get-Command openssl -ErrorAction SilentlyContinue
+    $OpenSSL = Get-Command openssl -ErrorAction SilentlyContinue
 
-    if (-not $openssl) {
-        throw 'OpenSSL is required. Git for Windows normally includes openssl.exe.'
+    if (-not $OpenSSL) {
+        throw 'OpenSSL is required to generate the OpenBao TLS certificate.'
     }
 
-    $temp = Join-Path $env:TEMP (
+    $TempDirectory = Join-Path $env:TEMP (
         'openbao-tls-' + [guid]::NewGuid().ToString('N')
     )
 
-    New-Item -ItemType Directory -Path $temp -Force | Out-Null
+    New-Item -ItemType Directory -Path $TempDirectory -Force |
+        Out-Null
 
-    $conf = Join-Path $temp 'openssl.cnf'
-    $key = Join-Path $temp 'tls.key'
-    $cert = Join-Path $temp 'tls.crt'
+    $ConfigFile = Join-Path $TempDirectory 'openssl.cnf'
+    $KeyFile = Join-Path $TempDirectory 'tls.key'
+    $CertificateFile = Join-Path $TempDirectory 'tls.crt'
 
     @'
 [req]
@@ -129,157 +121,186 @@ DNS.3 = openbao.secrets
 DNS.4 = openbao.secrets.svc
 DNS.5 = openbao.secrets.svc.cluster.local
 IP.1 = 127.0.0.1
-'@ | Set-Content -Path $conf -Encoding ascii
+'@ | Set-Content -Path $ConfigFile -Encoding ascii
 
     try {
-        & $openssl.Source req -x509 -nodes -days 825 `
-            -newkey rsa:3072 -keyout $key -out $cert -config $conf
+        & $OpenSSL.Source req -x509 -nodes -days 825 `
+            -newkey rsa:3072 `
+            -keyout $KeyFile `
+            -out $CertificateFile `
+            -config $ConfigFile
 
         if ($LASTEXITCODE -ne 0) {
             throw 'OpenSSL certificate generation failed.'
         }
 
-        & kubectl create secret generic openbao-tls -n secrets `
-            --from-file=tls.crt=$cert `
-            --from-file=tls.key=$key
+        & kubectl create secret generic openbao-tls `
+            -n secrets `
+            "--from-file=tls.crt=$CertificateFile" `
+            "--from-file=tls.key=$KeyFile"
 
         if ($LASTEXITCODE -ne 0) {
-            throw 'Could not create the openbao-tls Secret.'
+            throw 'Could not create openbao-tls Secret.'
         }
     }
     finally {
-        Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item $TempDirectory -Recurse -Force `
+            -ErrorAction SilentlyContinue
     }
 }
 
-# ---------------------------------------------------------
-# 1. Namespaces
-# ---------------------------------------------------------
+function Get-OpenBaoStatus {
+    $StatusText = Invoke-Bao -BaoArgs @(
+        'status',
+        '-format=json'
+    ) -AllowNonZero
+
+    try {
+        return ($StatusText | ConvertFrom-Json)
+    }
+    catch {
+        throw "Could not parse OpenBao status:`n$StatusText"
+    }
+}
+
+# ------------------------------------------------------------
+# 1. Apply namespaces
+# ------------------------------------------------------------
 
 Write-Host '[1/6] Applying namespaces...' -ForegroundColor Cyan
 
-& kubectl apply -f .\security\namespaces.yaml
+Invoke-Kubectl @(
+    'apply',
+    '-f',
+    '.\security\namespaces.yaml'
+)
 
-if ($LASTEXITCODE -ne 0) {
-    throw 'Could not apply namespaces.'
-}
-
-# ---------------------------------------------------------
-# 2. TLS
-# ---------------------------------------------------------
+# ------------------------------------------------------------
+# 2. TLS certificate
+# ------------------------------------------------------------
 
 Write-Host '[2/6] Preparing OpenBao TLS...' -ForegroundColor Cyan
 
-$existingTls = (
-    & kubectl get secret openbao-tls -n secrets `
-        --ignore-not-found -o name 2>$null | Out-String
+$ExistingTls = (
+    & kubectl get secret openbao-tls `
+        -n secrets `
+        --ignore-not-found `
+        -o name 2>$null | Out-String
 ).Trim()
 
 if ($LASTEXITCODE -ne 0) {
-    throw 'Could not inspect the OpenBao TLS Secret.'
+    throw 'Could not inspect openbao-tls Secret.'
 }
 
-if ($RotateTlsCertificate -and $existingTls) {
-    & kubectl delete secret openbao-tls -n secrets
+if ($RotateTlsCertificate -and $ExistingTls) {
+    Invoke-Kubectl @(
+        'delete',
+        'secret',
+        'openbao-tls',
+        '-n',
+        'secrets'
+    )
 
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Could not delete the old OpenBao TLS Secret.'
-    }
-
-    $existingTls = ''
+    $ExistingTls = ''
 }
 
-if (-not $existingTls) {
+if (-not $ExistingTls) {
     New-OpenBaoCertificate
-    Write-Host 'Created OpenBao TLS certificate.'
 }
 else {
-    Write-Host 'Reusing existing openbao-tls Secret.'
+    Write-Host 'Reusing existing OpenBao TLS certificate.'
 }
 
-# Publish the public certificate to the platform namespace.
+# Copy public CA certificate into platform namespace.
 
-$caB64 = (
-    & kubectl get secret openbao-tls -n secrets `
+$CertificateBase64 = (
+    & kubectl get secret openbao-tls `
+        -n secrets `
         -o 'jsonpath={.data.tls\.crt}' 2>$null | Out-String
 ).Trim()
 
-if ($LASTEXITCODE -ne 0 -or -not $caB64) {
-    throw 'openbao-tls has no readable tls.crt.'
+if ($LASTEXITCODE -ne 0 -or -not $CertificateBase64) {
+    throw 'Could not retrieve OpenBao TLS certificate.'
 }
 
-$caFile = Join-Path $env:TEMP (
+$CaFile = Join-Path $env:TEMP (
     'openbao-ca-' + [guid]::NewGuid().ToString('N') + '.crt'
 )
 
 try {
     [IO.File]::WriteAllBytes(
-        $caFile,
-        [Convert]::FromBase64String($caB64)
+        $CaFile,
+        [Convert]::FromBase64String($CertificateBase64)
     )
 
-    $caManifest = & kubectl create secret generic openbao-ca `
-        -n platform --from-file=ca.crt=$caFile `
-        --dry-run=client -o yaml
+    $CaManifest = & kubectl create secret generic openbao-ca `
+        -n platform `
+        "--from-file=ca.crt=$CaFile" `
+        --dry-run=client `
+        -o yaml
 
-    if ($LASTEXITCODE -ne 0 -or -not $caManifest) {
-        throw 'Could not render the openbao-ca Secret.'
+    if ($LASTEXITCODE -ne 0 -or -not $CaManifest) {
+        throw 'Could not generate openbao-ca Secret manifest.'
     }
 
-    $caManifest | & kubectl apply -f - | Out-Host
+    $CaManifest | & kubectl apply -f - | Out-Host
 
     if ($LASTEXITCODE -ne 0) {
-        throw 'Could not apply the openbao-ca Secret.'
+        throw 'Could not apply openbao-ca Secret.'
     }
 }
 finally {
-    Remove-Item $caFile -Force -ErrorAction SilentlyContinue
+    Remove-Item $CaFile -Force -ErrorAction SilentlyContinue
 }
 
-# ---------------------------------------------------------
-# 3. OpenBao deployment
-# ---------------------------------------------------------
+# ------------------------------------------------------------
+# 3. Deploy OpenBao
+# ------------------------------------------------------------
 
-Write-Host '[3/6] Applying OpenBao StatefulSet and Service...' -ForegroundColor Cyan
+Write-Host '[3/6] Applying OpenBao StatefulSet and Service...' `
+    -ForegroundColor Cyan
 
-& kubectl apply -f .\security\openbao\openbao.yaml
-
-if ($LASTEXITCODE -ne 0) {
-    throw 'OpenBao manifest apply failed.'
-}
+Invoke-Kubectl @(
+    'apply',
+    '-f',
+    '.\security\openbao\openbao.yaml'
+)
 
 if ($RotateTlsCertificate) {
-    & kubectl rollout restart statefulset/openbao -n secrets
-
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Could not restart OpenBao after TLS rotation.'
-    }
+    Invoke-Kubectl @(
+        'rollout',
+        'restart',
+        'statefulset/openbao',
+        '-n',
+        'secrets'
+    )
 }
 
-Write-Host 'Waiting for OpenBao container...' -ForegroundColor DarkCyan
+Write-Host 'Waiting for OpenBao container...' -ForegroundColor Yellow
 
-$running = $false
+$Running = $false
 
-for ($i = 0; $i -lt 90; $i++) {
-    $podText = (
-        & kubectl get pod $pod -n $namespace -o json 2>$null |
-            Out-String
+for ($Attempt = 0; $Attempt -lt 90; $Attempt++) {
+    $PodJson = (
+        & kubectl get pod $Pod `
+            -n $Namespace `
+            -o json 2>$null | Out-String
     ).Trim()
 
-    if ($LASTEXITCODE -eq 0 -and $podText) {
-        $podInfo = $podText | ConvertFrom-Json
+    if ($LASTEXITCODE -eq 0 -and $PodJson) {
+        $PodObject = $PodJson | ConvertFrom-Json
 
-        $containerStatus = @(
-            $podInfo.status.containerStatuses |
-                Where-Object { $_.name -eq $container }
+        $ContainerStatus = @(
+            $PodObject.status.containerStatuses |
+                Where-Object { $_.name -eq $Container }
         ) | Select-Object -First 1
 
         if (
-            $podInfo.status.phase -eq 'Running' -and
-            $containerStatus -and
-            $containerStatus.state.running
+            $PodObject.status.phase -eq 'Running' -and
+            $ContainerStatus -and
+            $ContainerStatus.state.running
         ) {
-            $running = $true
+            $Running = $true
             break
         }
     }
@@ -287,180 +308,188 @@ for ($i = 0; $i -lt 90; $i++) {
     Start-Sleep -Seconds 2
 }
 
-if (-not $running) {
-    & kubectl describe pod $pod -n $namespace
+if (-not $Running) {
+    & kubectl describe pod $Pod -n $Namespace
     throw 'OpenBao container did not reach Running state.'
 }
 
 Write-Host 'OpenBao container is running.' -ForegroundColor Green
 
-# ---------------------------------------------------------
+# ------------------------------------------------------------
 # 4. Initialization and recovery material
-# ---------------------------------------------------------
+# ------------------------------------------------------------
 
-Write-Host '[4/6] Checking initialization and recovery material...' -ForegroundColor Cyan
+Write-Host '[4/6] Checking initialization and recovery material...' `
+    -ForegroundColor Cyan
 
-$statusText = Invoke-Bao -BaoArgs @(
-    'status', '-format=json'
-) -AllowNonZero
+$Status = Get-OpenBaoStatus
 
-try {
-    $status = $statusText | ConvertFrom-Json
-}
-catch {
-    throw "OpenBao status was not valid JSON.`n$statusText"
-}
+if (-not $Status.initialized) {
+    Write-Host 'Initializing OpenBao...'
 
-if (-not $status.initialized) {
-    Write-Host 'Initializing OpenBao with 5 shares and threshold 3...'
-
-    $initText = Invoke-Bao -BaoArgs @(
-        'operator', 'init',
+    $InitText = Invoke-Bao -BaoArgs @(
+        'operator',
+        'init',
         '-key-shares=5',
         '-key-threshold=3',
         '-format=json'
     )
 
-    $init = $initText | ConvertFrom-Json
+    $Init = $InitText | ConvertFrom-Json
 
-    $init | ConvertTo-Json -Depth 6 |
-        Set-Content -Path $keyFile -Encoding utf8
+    $Init | ConvertTo-Json -Depth 8 |
+        Set-Content -Path $RecoveryFile -Encoding utf8
 
-    Write-Warning "Recovery material saved to $keyFile. Protect this file carefully."
+    Write-Warning "Recovery material saved to $RecoveryFile. Protect this file."
 }
 else {
-    if (-not (Test-Path $keyFile)) {
+    if (-not (Test-Path $RecoveryFile)) {
         throw @"
-OpenBao is initialized, but recovery material is missing:
-$keyFile
+OpenBao is already initialized, but recovery material is missing.
 
-Restore the ORIGINAL recovery JSON. Do not delete the PVC or initialize OpenBao again.
+Expected file:
+$RecoveryFile
+
+Restore the original recovery JSON. Do not delete the PVC or reinitialize OpenBao.
 "@
     }
 
-    $init = Get-Content $keyFile -Raw | ConvertFrom-Json
+    $Init = Get-Content $RecoveryFile -Raw | ConvertFrom-Json
 }
 
-$keys = @($init.unseal_keys_b64)
+$UnsealKeys = @($Init.unseal_keys_b64)
 
-if ($keys.Count -lt 3) {
-    throw 'The recovery JSON must contain at least 3 unseal keys.'
+if ($UnsealKeys.Count -lt 3) {
+    throw 'Recovery material must contain at least three unseal keys.'
 }
 
-if (($keys | Select-Object -Unique).Count -lt 3) {
-    throw 'The recovery keys must be distinct.'
+if (-not $Init.root_token) {
+    throw 'Recovery material does not contain root_token.'
 }
 
-if (-not $init.root_token) {
-    throw 'The recovery JSON is missing root_token.'
-}
+$RootToken = [string]$Init.root_token
 
-$rootToken = [string]$init.root_token
+# ------------------------------------------------------------
+# 5. Unseal OpenBao
+# ------------------------------------------------------------
 
-# ---------------------------------------------------------
-# 5. Automatic unseal
-# ---------------------------------------------------------
+Write-Host '[5/6] Automatically unsealing OpenBao...' `
+    -ForegroundColor Cyan
 
-Write-Host '[5/6] Automatically unsealing OpenBao...' -ForegroundColor Cyan
+$Status = Get-OpenBaoStatus
 
-$statusText = Invoke-Bao -BaoArgs @(
-    'status', '-format=json'
-) -AllowNonZero
+if ($Status.sealed) {
+    $Threshold = [int]$Status.t
+    $Progress = [int]$Status.progress
 
-$status = $statusText | ConvertFrom-Json
-
-if ($status.sealed) {
-    $threshold = [int]$status.t
-    $progress = [int]$status.progress
-
-    if ($keys.Count -lt $threshold) {
-        throw "OpenBao requires $threshold recovery shares."
+    if ($UnsealKeys.Count -lt $Threshold) {
+        throw "OpenBao requires $Threshold unseal keys."
     }
 
-    for ($i = $progress; $i -lt $threshold; $i++) {
-        Write-Host "Submitting recovery share $($i + 1)/$threshold..."
+    for ($Index = $Progress; $Index -lt $Threshold; $Index++) {
+        Write-Host "Submitting unseal key $($Index + 1)/$Threshold..."
 
         $null = Invoke-Bao -BaoArgs @(
-            'operator', 'unseal', [string]$keys[$i]
+            'operator',
+            'unseal',
+            [string]$UnsealKeys[$Index]
         )
     }
 }
 
-$statusText = Invoke-Bao -BaoArgs @(
-    'status', '-format=json'
-) -AllowNonZero
+$Status = Get-OpenBaoStatus
 
-$status = $statusText | ConvertFrom-Json
-
-if ($status.sealed -or -not $status.initialized) {
-    throw 'OpenBao did not reach initialized and unsealed state.'
+if ($Status.sealed -or -not $Status.initialized) {
+    throw 'OpenBao is not initialized and unsealed.'
 }
 
-& kubectl wait --for=condition=Ready "pod/$pod" `
-    -n $namespace --timeout=120s
-
-if ($LASTEXITCODE -ne 0) {
-    throw 'OpenBao did not become Ready after unsealing.'
-}
+Invoke-Kubectl @(
+    'wait',
+    '--for=condition=Ready',
+    "pod/$Pod",
+    '-n',
+    $Namespace,
+    '--timeout=120s'
+)
 
 Write-Host 'OpenBao successfully unsealed.' -ForegroundColor Green
 
-# ---------------------------------------------------------
-# 6. KV, policy, AppRole and API integration
-# ---------------------------------------------------------
+# ------------------------------------------------------------
+# 6. KV, policy, AppRole and Kubernetes Secret
+# ------------------------------------------------------------
 
-Write-Host '[6/6] Configuring KV, policy and API authentication...' -ForegroundColor Cyan
+Write-Host '[6/6] Configuring KV, policy and API authentication...' `
+    -ForegroundColor Cyan
 
-# Enable KV v2 if necessary.
+# Enable KV v2 if it is not already enabled.
 
-$mountsText = Invoke-Bao -BaoArgs @(
-    'secrets', 'list', '-format=json'
-) -Token $rootToken
+$MountsText = Invoke-Bao -BaoArgs @(
+    'secrets',
+    'list',
+    '-format=json'
+) -Token $RootToken
 
-$mounts = $mountsText | ConvertFrom-Json
+$Mounts = $MountsText | ConvertFrom-Json
 
-if (-not $mounts.PSObject.Properties['secret/']) {
+if (-not $Mounts.PSObject.Properties['secret/']) {
     $null = Invoke-Bao -BaoArgs @(
-        'secrets', 'enable', '-path=secret', '-version=2', 'kv'
-    ) -Token $rootToken
+        'secrets',
+        'enable',
+        '-path=secret',
+        '-version=2',
+        'kv'
+    ) -Token $RootToken
 }
 
-# Install least-privilege API policy.
+# Install the API policy.
 
-$policy = (
-    Get-Content .\security\policies\platform-api.hcl -Raw
-).TrimStart([char]0xFEFF)
+$PolicyFile = '.\security\policies\platform-api.hcl'
 
-$policyCommand = @(
-    'exec', '-i', '-n', $namespace, $pod,
-    '-c', $container, '--',
+if (-not (Test-Path $PolicyFile)) {
+    throw "Policy file not found: $PolicyFile"
+}
+
+$PolicyText = Get-Content $PolicyFile -Raw
+
+$PolicyCommand = @(
+    'exec',
+    '-i',
+    '-n', $Namespace,
+    $Pod,
+    '-c', $Container,
+    '--',
     'env',
     'BAO_ADDR=https://127.0.0.1:8200',
     'BAO_CACERT=/openbao/tls/tls.crt',
-    "BAO_TOKEN=$rootToken",
-    'bao', 'policy', 'write', 'platform-api', '-'
+    "BAO_TOKEN=$RootToken",
+    'bao',
+    'policy',
+    'write',
+    'platform-api',
+    '-'
 )
 
-$previousPreference = $ErrorActionPreference
+$PreviousPreference = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
 
 try {
-    $policy | & kubectl @policyCommand | Out-Null
+    $PolicyText | & kubectl @PolicyCommand | Out-Null
 
     if ($LASTEXITCODE -ne 0) {
-        throw 'Could not write platform-api policy.'
+        throw 'Could not install platform-api policy.'
     }
 }
 finally {
-    $ErrorActionPreference = $previousPreference
+    $ErrorActionPreference = $PreviousPreference
 }
 
-# Seed runtime credentials from the temporary staging Secret.
+# Seed KV runtime values from the temporary staging Secret.
 
 Write-Host 'Checking API runtime secrets...'
 
-$stagingText = (
-    & kubectl get secret platform-api-secrets -n platform `
+$StagingText = (
+    & kubectl get secret platform-api-secrets `
+        -n platform `
         --ignore-not-found=true `
         -o json 2>$null | Out-String
 ).Trim()
@@ -469,58 +498,78 @@ if ($LASTEXITCODE -ne 0) {
     throw 'Could not inspect platform-api-secrets.'
 }
 
-$runtimeKeys = @(
-    'DATABASE_URL'
-    'REDIS_URL'
-    'JWT_SECRET'
-    'BOOTSTRAP_ADMIN_USERNAME'
-    'BOOTSTRAP_ADMIN_EMAIL'
+$RuntimeKeys = @(
+    'DATABASE_URL',
+    'REDIS_URL',
+    'JWT_SECRET',
+    'BOOTSTRAP_ADMIN_USERNAME',
+    'BOOTSTRAP_ADMIN_EMAIL',
     'BOOTSTRAP_ADMIN_PASSWORD'
 )
 
-if ($stagingText) {
-    $staging = $stagingText | ConvertFrom-Json
+if ($StagingText) {
+    $Staging = $StagingText | ConvertFrom-Json
 
-    $kvArgs = @('kv', 'put', 'secret/platform/runtime')
+    $KvArguments = @(
+        'kv',
+        'put',
+        'secret/platform/runtime'
+    )
 
-    foreach ($name in $runtimeKeys) {
-        $encoded = $staging.data.$name
+    foreach ($Key in $RuntimeKeys) {
+        $EncodedValue = $Staging.data.$Key
 
-        if (-not $encoded) {
-            throw "Staging Secret is missing $name."
+        if (-not $EncodedValue) {
+            throw "Staging Secret is missing required key: $Key"
         }
 
-        $value = [Text.Encoding]::UTF8.GetString(
-            [Convert]::FromBase64String($encoded)
+        $Value = [Text.Encoding]::UTF8.GetString(
+            [Convert]::FromBase64String($EncodedValue)
         )
 
-        $kvArgs += "$name=$value"
+        $KvArguments += "$Key=$Value"
     }
 
-    $null = Invoke-Bao -BaoArgs $kvArgs -Token $rootToken
+    $null = Invoke-Bao -BaoArgs $KvArguments -Token $RootToken
 }
 else {
-    # Existing OpenBao runtime secret must be present on reruns.
+    Write-Host 'Staging Secret absent; verifying existing OpenBao runtime data.'
+
+    $RuntimeText = Invoke-Bao -BaoArgs @(
+        'kv',
+        'get',
+        '-format=json',
+        'secret/platform/runtime'
+    ) -Token $RootToken
+
+    $Runtime = ($RuntimeText | ConvertFrom-Json).data.data
+
+    foreach ($Key in $RuntimeKeys) {
+        if (-not $Runtime.PSObject.Properties[$Key]) {
+            throw "Existing OpenBao runtime data is missing: $Key"
+        }
+    }
+}
+
+# Enable AppRole authentication if necessary.
+
+$AuthText = Invoke-Bao -BaoArgs @(
+    'auth',
+    'list',
+    '-format=json'
+) -Token $RootToken
+
+$AuthMethods = $AuthText | ConvertFrom-Json
+
+if (-not $AuthMethods.PSObject.Properties['approle/']) {
     $null = Invoke-Bao -BaoArgs @(
-        'kv', 'get', '-format=json', 'secret/platform/runtime'
-    ) -Token $rootToken
+        'auth',
+        'enable',
+        'approle'
+    ) -Token $RootToken
 }
 
 # Configure AppRole.
-
-Write-Host 'Configuring API AppRole...'
-
-$authText = Invoke-Bao -BaoArgs @(
-    'auth', 'list', '-format=json'
-) -Token $rootToken
-
-$authMethods = $authText | ConvertFrom-Json
-
-if (-not $authMethods.PSObject.Properties['approle/']) {
-    $null = Invoke-Bao -BaoArgs @(
-        'auth', 'enable', 'approle'
-    ) -Token $rootToken
-}
 
 $null = Invoke-Bao -BaoArgs @(
     'write',
@@ -530,21 +579,26 @@ $null = Invoke-Bao -BaoArgs @(
     'token_max_ttl=4h',
     'secret_id_ttl=0',
     'secret_id_num_uses=0'
-) -Token $rootToken
+) -Token $RootToken
 
-$roleText = Invoke-Bao -BaoArgs @(
-    'read', '-format=json',
+# Retrieve Role ID.
+
+$RoleText = Invoke-Bao -BaoArgs @(
+    'read',
+    '-format=json',
     'auth/approle/role/platform-api/role-id'
-) -Token $rootToken
+) -Token $RootToken
 
-$roleId = [string](($roleText | ConvertFrom-Json).data.role_id)
+$RoleId = [string](($RoleText | ConvertFrom-Json).data.role_id)
 
-# Preserve previous AppRole credentials before replacing them.
+if (-not $RoleId) {
+    throw 'OpenBao did not return an AppRole Role ID.'
+}
 
-$previousSecretId = $null
-$previousRoleId = $null
+# Reuse the current Secret ID if the existing Kubernetes Secret
+# already contains credentials for the same Role ID.
 
-$previousAuthText = (
+$ExistingAuthText = (
     & kubectl get secret platform-api-openbao-auth `
         -n platform `
         --ignore-not-found=true `
@@ -552,199 +606,107 @@ $previousAuthText = (
 ).Trim()
 
 if ($LASTEXITCODE -ne 0) {
-    throw 'Failed to inspect existing platform-api-openbao-auth Secret.'
+    throw 'Could not inspect platform-api-openbao-auth.'
 }
 
-if ($previousAuthText) {
-    $previousAuth = $previousAuthText | ConvertFrom-Json
+$ExistingRoleId = $null
+$ExistingSecretId = $null
 
-    if ($previousAuth.data.OPENBAO_ROLE_ID) {
-        $previousRoleId = [Text.Encoding]::UTF8.GetString(
+if ($ExistingAuthText) {
+    $ExistingAuth = $ExistingAuthText | ConvertFrom-Json
+
+    if ($ExistingAuth.data.OPENBAO_ROLE_ID) {
+        $ExistingRoleId = [Text.Encoding]::UTF8.GetString(
             [Convert]::FromBase64String(
-                $previousAuth.data.OPENBAO_ROLE_ID
+                $ExistingAuth.data.OPENBAO_ROLE_ID
             )
         )
     }
 
-    if ($previousAuth.data.OPENBAO_SECRET_ID) {
-        $previousSecretId = [Text.Encoding]::UTF8.GetString(
+    if ($ExistingAuth.data.OPENBAO_SECRET_ID) {
+        $ExistingSecretId = [Text.Encoding]::UTF8.GetString(
             [Convert]::FromBase64String(
-                $previousAuth.data.OPENBAO_SECRET_ID
+                $ExistingAuth.data.OPENBAO_SECRET_ID
             )
         )
     }
 }
 
-$secretIdText = Invoke-Bao -BaoArgs @(
-    'write', '-f', '-format=json',
-    'auth/approle/role/platform-api/secret-id'
-) -Token $rootToken
-
-$secretId = [string](($secretIdText | ConvertFrom-Json).data.secret_id)
-
-if (-not $roleId -or -not $secretId) {
-    throw 'OpenBao did not return AppRole credentials.'
-}
-
-# Store credentials using the exact names expected by the API manifest.
-
-$authManifest = & kubectl create secret generic `
-    platform-api-openbao-auth -n platform `
-    "--from-literal=OPENBAO_ROLE_ID=$roleId" `
-    "--from-literal=OPENBAO_SECRET_ID=$secretId" `
-    --dry-run=client -o yaml
-
-if ($LASTEXITCODE -ne 0 -or -not $authManifest) {
-    throw 'Could not create AppRole Secret manifest.'
-}
-
-$authManifest | & kubectl apply -f - | Out-Null
-
-if ($LASTEXITCODE -ne 0) {
-    throw 'Could not apply AppRole Kubernetes Secret.'
-}
-
-# Revoke previous SecretID only after replacement is stored.
-
-if ($previousSecretId -and $previousRoleId -eq $roleId) {
-    try {
-        $lookupText = Invoke-Bao -BaoArgs @(
-            'write', '-format=json',
-            'auth/approle/role/platform-api/secret-id/lookup',
-            "secret_id=$previousSecretId"
-        ) -Token $rootToken
-
-        $oldAccessor = [string](
-            ($lookupText | ConvertFrom-Json).data.secret_id_accessor
-        )
-
-        if ($oldAccessor) {
-            $null = Invoke-Bao -BaoArgs @(
-                'write',
-                'auth/approle/role/platform-api/secret-id/destroy',
-                "secret_id_accessor=$oldAccessor"
-            ) -Token $rootToken
-        }
-    }
-    catch {
-        Write-Warning 'Previous AppRole SecretID could not be revoked automatically.'
-    }
-}
-
-# Configure the API deployment to use OpenBao.
-
-$apiDeploymentText = (
-    & kubectl get deployment platform-api -n platform `
-        -o json 2>$null | Out-String
-).Trim()
-
-if ($LASTEXITCODE -eq 0 -and $apiDeploymentText) {
-    $patch = @{
-        spec = @{
-            template = @{
-                spec = @{
-                    containers = @(
-                        @{
-                            name = 'api'
-                            envFrom = @()
-                            env = @(
-                                @{
-                                    name = 'OPENBAO_ADDR'
-                                    value = 'https://openbao.secrets.svc.cluster.local:8200'
-                                }
-                                @{
-                                    name = 'OPENBAO_CACERT'
-                                    value = '/var/run/openbao/ca.crt'
-                                }
-                                @{
-                                    name = 'OPENBAO_ROLE_ID'
-                                    valueFrom = @{
-                                        secretKeyRef = @{
-                                            name = 'platform-api-openbao-auth'
-                                            key = 'OPENBAO_ROLE_ID'
-                                        }
-                                    }
-                                }
-                                @{
-                                    name = 'OPENBAO_SECRET_ID'
-                                    valueFrom = @{
-                                        secretKeyRef = @{
-                                            name = 'platform-api-openbao-auth'
-                                            key = 'OPENBAO_SECRET_ID'
-                                        }
-                                    }
-                                }
-                            )
-                            volumeMounts = @(
-                                @{
-                                    name = 'openbao-ca'
-                                    mountPath = '/var/run/openbao'
-                                    readOnly = $true
-                                }
-                            )
-                        }
-                    )
-                    volumes = @(
-                        @{
-                            name = 'openbao-ca'
-                            secret = @{
-                                secretName = 'openbao-ca'
-                                items = @(
-                                    @{
-                                        key = 'ca.crt'
-                                        path = 'ca.crt'
-                                    }
-                                )
-                            }
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    $patchJson = $patch | ConvertTo-Json -Depth 15 -Compress
-
-    & kubectl patch deployment platform-api -n platform `
-        --type=strategic -p $patchJson
-
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Could not configure the platform API deployment.'
-    }
-
-    Write-Host 'Waiting for API rollout...'
-
-    & kubectl rollout status deployment/platform-api `
-        -n platform --timeout=180s
-
-    if ($LASTEXITCODE -ne 0) {
-        throw 'API rollout failed. Inspect platform-api logs.'
-    }
-}
-elseif ($LASTEXITCODE -ne 0) {
-    Write-Warning 'platform-api deployment is not available yet. AppRole credentials were provisioned; the API deployment will be configured on the next run.'
+if ($ExistingRoleId -eq $RoleId -and $ExistingSecretId) {
+    $SecretId = $ExistingSecretId
+    Write-Host 'Reusing existing AppRole Secret ID.'
 }
 else {
-    Write-Warning 'platform-api deployment not found. AppRole credentials were provisioned but deployment integration was skipped.'
+    $SecretIdText = Invoke-Bao -BaoArgs @(
+        'write',
+        '-f',
+        '-format=json',
+        'auth/approle/role/platform-api/secret-id'
+    ) -Token $RootToken
+
+    $SecretId = [string](
+        ($SecretIdText | ConvertFrom-Json).data.secret_id
+    )
 }
 
-# Remove temporary staging credentials after successful configuration.
-
-if ($stagingText) {
-    & kubectl delete secret platform-api-secrets `
-        -n platform --ignore-not-found=true
-
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Could not remove temporary runtime-secret staging Secret.'
-    }
+if (-not $SecretId) {
+    throw 'OpenBao did not return an AppRole Secret ID.'
 }
 
-Write-Host "`nOpenBao provisioning completed." -ForegroundColor Green
-Write-Host 'TLS, unseal, KV v2, policy and AppRole configured.'
-Write-Host 'API environment and CA certificate integration configured.'
+# Create/update Kubernetes AppRole Secret.
 
-Write-Host "`n========== SECRETS NAMESPACE ==========" -ForegroundColor Cyan
+$AuthManifest = & kubectl create secret generic `
+    platform-api-openbao-auth `
+    -n platform `
+    "--from-literal=OPENBAO_ROLE_ID=$RoleId" `
+    "--from-literal=OPENBAO_SECRET_ID=$SecretId" `
+    --dry-run=client `
+    -o yaml
+
+if ($LASTEXITCODE -ne 0 -or -not $AuthManifest) {
+    throw 'Could not generate AppRole Kubernetes Secret manifest.'
+}
+
+$AuthManifest | & kubectl apply -f - | Out-Host
+
+if ($LASTEXITCODE -ne 0) {
+    throw 'Could not apply platform-api-openbao-auth.'
+}
+
+# Remove temporary staging Secret only after successful KV seeding.
+
+if ($StagingText) {
+    Invoke-Kubectl @(
+        'delete',
+        'secret',
+        'platform-api-secrets',
+        '-n',
+        'platform',
+        '--ignore-not-found=true'
+    )
+}
+
+# IMPORTANT:
+# Do not patch or query the platform-api Deployment here.
+# It is created later by apply-security-baseline.ps1.
+
+Write-Host ''
+Write-Host 'OpenBao provisioning completed successfully.' `
+    -ForegroundColor Green
+
+Write-Host 'OpenBao: initialized and unsealed'
+Write-Host 'KV v2: secret/'
+Write-Host 'Policy: platform-api'
+Write-Host 'Authentication: AppRole'
+Write-Host 'Kubernetes Secret: platform-api-openbao-auth'
+Write-Host 'API Deployment: handled by apply-security-baseline.ps1'
+
+Write-Host ''
+Write-Host '=== SECRETS NAMESPACE ===' -ForegroundColor Cyan
+
 & kubectl get pods,services,pvc -n secrets
 
-Write-Host "`n========== PLATFORM NAMESPACE ==========" -ForegroundColor Cyan
-& kubectl get deployments,pods -n platform
+Write-Host ''
+Write-Host '=== PLATFORM NAMESPACE ===' -ForegroundColor Cyan
+
+& kubectl get secrets -n platform
