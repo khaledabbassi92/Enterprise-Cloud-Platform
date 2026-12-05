@@ -142,7 +142,7 @@ Stop Kubernetes workloads without deleting the cluster or persistent volumes:
 .\stop.ps1 -Mode Kubernetes
 ```
 
-The lightweight LocalStack demo and the Calico/OpenBao security cluster are separate execution modes. Start both explicitly with `.\start.ps1 -Mode All`; stop both with `.\stop.ps1 -Mode All`. The default `start.ps1` mode is Kubernetes; the default `stop.ps1` mode is All.
+The lightweight LocalStack demo and the Calico/OpenBao security cluster are separate execution modes. Start both explicitly with `.\start.ps1 -Mode All`; stop both with `.\stop.ps1 -Mode All`. Both lifecycle entry points default to `Kubernetes`. Use `-Mode LocalStack` for the Compose/Terraform demo, and `-Mode All` only when you intend to operate both environments.
 
 The cluster profile runs its own LocalStack instance and initializes its S3, DynamoDB, and SQS resources with a LocalStack ready hook. The deployment script builds and loads the API image into kind before applying manifests. The API is exposed at http://localhost:8080.
 
