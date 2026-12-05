@@ -1,6 +1,5 @@
 """Fixtures for the root LocalStack-backed demo API test suite."""
 
-import os
 import sys
 from pathlib import Path
 
@@ -14,7 +13,7 @@ if sys.path[0] != ROOT:
 for _name in [name for name in sys.modules if name == "app" or name.startswith("app.")]:
     del sys.modules[_name]
 
-from app.main import create_app
+from app.main import create_app  # noqa: E402
 
 
 class FakeCloud:
