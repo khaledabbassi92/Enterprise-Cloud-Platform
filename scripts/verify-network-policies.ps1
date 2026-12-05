@@ -59,7 +59,7 @@ function Test-Dns {
         [string]$Hostname
     )
 
-    kubectl exec -n $Namespace $Pod -- nslookup $Hostname *> $null
+    kubectl exec -n $Namespace $Pod -- busybox nslookup $Hostname *> $null
 
     return ($LASTEXITCODE -eq 0)
 }
