@@ -52,6 +52,11 @@ function Stop-KubernetesPlatform {
                     throw "Failed scaling $kind workloads in namespace '$namespace'."
                 }
             }
+
+            & kubectl --context "kind-$Name" wait --for=delete pod --all -n $namespace --timeout=120s
+            if ($LASTEXITCODE -ne 0) {
+                throw "Workloads in namespace '$namespace' did not terminate cleanly."
+            }
         }
     }
     else {
