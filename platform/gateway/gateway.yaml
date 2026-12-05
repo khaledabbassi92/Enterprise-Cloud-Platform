@@ -41,12 +41,13 @@ data:
         }
     }
 ---
-#checkov:skip=CKV_K8S_43:Version-pinned upstream image; update the tag deliberately with each release.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: platform-gateway
   namespace: platform
+  annotations:
+    checkov.io/skip1: "CKV_K8S_43=This local lab pins an upstream version tag; production must use an immutable digest."
 spec:
   replicas: 1
   selector:
