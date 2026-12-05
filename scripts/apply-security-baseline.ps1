@@ -333,7 +333,28 @@ Invoke-KubectlChecked rollout status deployment/redis `
 
 Write-Host '[5/9] Provisioning OpenBao...' -ForegroundColor Cyan
 
+# Capture the existing AppRole credentials and API deployment state. The API
+# reads its bootstrap files only at startup, so a rotated SecretID requires a
+# rollout restart; an unchanged SecretID does not.
+$previousRoleId = Get-ExistingSecretValue -Namespace 'platform' -Name 'platform-api-openbao-auth' -Key 'OPENBAO_ROLE_ID'
+$previousSecretId = Get-ExistingSecretValue -Namespace 'platform' -Name 'platform-api-openbao-auth' -Key 'OPENBAO_SECRET_ID'
+$apiDeploymentBeforeProvision = (
+    & kubectl get deployment platform-api -n platform --ignore-not-found -o name 2>$null |
+        Out-String
+).Trim()
+
+if ($LASTEXITCODE -ne 0) {
+    throw 'Could not inspect the existing platform-api Deployment.'
+}
+
 Invoke-ScriptChecked '.\scripts\provision-openbao.ps1'
+
+$currentRoleId = Get-ExistingSecretValue -Namespace 'platform' -Name 'platform-api-openbao-auth' -Key 'OPENBAO_ROLE_ID'
+$currentSecretId = Get-ExistingSecretValue -Namespace 'platform' -Name 'platform-api-openbao-auth' -Key 'OPENBAO_SECRET_ID'
+$appRoleCredentialsChanged = (
+    $previousRoleId -ne $currentRoleId -or
+    $previousSecretId -ne $currentSecretId
+)
 
 # --------------------------------------------------
 # 6. NetworkPolicies
@@ -368,6 +389,11 @@ if (-not $SkipBuild) {
 }
 
 Invoke-KubectlChecked apply -f .\platform\api\api-deployment.yaml
+
+if ($apiDeploymentBeforeProvision -and $appRoleCredentialsChanged) {
+    Write-Host 'OpenBao AppRole credentials changed; restarting the API to reload mounted files...' -ForegroundColor Yellow
+    Invoke-KubectlChecked rollout restart deployment/platform-api -n platform
+}
 
 Invoke-KubectlChecked rollout status deployment/platform-api `
     -n platform --timeout=180s
