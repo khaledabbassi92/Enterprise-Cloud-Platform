@@ -27,9 +27,12 @@ function Test-DockerEngine {
         throw 'Docker is installed but the Docker engine is unavailable. Start Docker Desktop and retry.'
     }
 
+}
+
+function Test-DockerCompose {
     & docker compose version | Out-Null
     if ($LASTEXITCODE -ne 0) {
-        throw 'Docker Compose v2 is required. Install or enable the Docker Compose plugin.'
+        throw 'Docker Compose v2 is required for LocalStack mode. Install or enable the Docker Compose plugin.'
     }
 }
 
@@ -61,6 +64,7 @@ try {
     Test-DockerEngine
 
     if ($Mode -in @('LocalStack', 'All')) {
+        Test-DockerCompose
         Test-RequiredCommand -Name 'python'
         Test-RequiredCommand -Name 'terraform'
     }
