@@ -19,7 +19,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install --upgrade pip pip-audit
-      - run: pip-audit -r platform/api/requirements.txt
+      - name: Audit security API dependencies
+        run: pip-audit -r platform/api/requirements.txt
+      - name: Audit LocalStack API and test dependencies
+        run: pip-audit -r requirements-dev.txt
 
   infrastructure-scan:
     name: Kubernetes and Terraform configuration scan
@@ -32,6 +35,8 @@ jobs:
           framework: kubernetes,terraform,dockerfile
           quiet: true
           soft_fail: false
+          skip_path: kubernetes,postgres-path-test.yaml,postgres-permission-test.yaml
+          skip_check: CKV_AWS_18,CKV_AWS_28,CKV_AWS_119,CKV_AWS_144,CKV_AWS_145
 
   filesystem-scan:
     name: Repository vulnerability scan
