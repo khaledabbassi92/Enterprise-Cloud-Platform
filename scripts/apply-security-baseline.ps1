@@ -133,10 +133,14 @@ Apply-Secret -Name 'platform-secrets' -Namespace 'platform' -Values @{
 }
 
 Write-Host '[4/9] Deploying PostgreSQL and Redis...' -ForegroundColor Cyan
-& kubectl apply -f .\platform\postgres\
+& kubectl apply -f .\platform\postgresql\
+if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL manifest apply failed.' }
 & kubectl apply -f .\platform\redis\
+if ($LASTEXITCODE -ne 0) { throw 'Redis manifest apply failed.' }
 & kubectl rollout status statefulset/postgres -n platform --timeout=180s
+if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL rollout failed.' }
 & kubectl rollout status deployment/redis -n platform --timeout=120s
+if ($LASTEXITCODE -ne 0) { throw 'Redis rollout failed.' }
 
 Write-Host '[5/9] Provisioning OpenBao...' -ForegroundColor Cyan
 & .\scripts\provision-openbao.ps1
