@@ -29,6 +29,52 @@ jobs:
       - name: Build API image
         run: docker build -t enterprise-platform-api:${{ github.sha }} platform/api
 
+
+  powershell:
+    name: PowerShell lifecycle syntax
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse lifecycle scripts
+        shell: pwsh
+        run: |
+          $files = @(
+            "start.ps1",
+            "stop.ps1",
+            "bootstrap.ps1",
+            "scripts/start-kubernetes.ps1",
+            "scripts/start.ps1",
+            "scripts/stop.ps1"
+          )
+
+          $parseFailures = @()
+          foreach ($relativePath in $files) {
+            $path = Join-Path $env:GITHUB_WORKSPACE $relativePath
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              $parseFailures += "Missing lifecycle script: $relativePath"
+              continue
+            }
+
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              $path,
+              [ref]$tokens,
+              [ref]$errors
+            ) | Out-Null
+
+            foreach ($parseError in $errors) {
+              $parseFailures += "$relativePath : $($parseError.Message) (line $($parseError.Extent.StartLineNumber))"
+            }
+          }
+
+          if ($parseFailures.Count -gt 0) {
+            $parseFailures | ForEach-Object { Write-Error $_ }
+            exit 1
+          }
+
+          Write-Host "All centralized lifecycle scripts parsed successfully."
+
   terraform:
     name: Terraform validation
     runs-on: ubuntu-latest
