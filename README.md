@@ -52,7 +52,7 @@ No AWS account or cloud credentials are required. Terraform uses LocalStack endp
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass
-.\scripts\start.ps1
+.\start.ps1 -Mode LocalStack
 ```
 
 ### Linux / macOS
@@ -88,7 +88,7 @@ curl -X POST http://localhost:8000/v1/events \
 ```bash
 make down
 # or
-.\scripts\stop.ps1
+.\stop.ps1 -Mode LocalStack
 ```
 
 `down` preserves LocalStack data. `make clean` removes containers and named volumes.
@@ -128,12 +128,21 @@ terraform -chdir=infrastructure/terraform apply
 
 Terraform state is local and ignored by Git. **Do not point this configuration at real AWS without removing LocalStack endpoint overrides, dummy credentials, and reviewing security and cost implications.**
 
-## Kubernetes (optional)
+## Kubernetes security platform
 
-```bash
-make deploy-kind
-# Windows PowerShell: .\\scripts\\deploy-kind.ps1
+Windows PowerShell (creates or reuses the kind cluster, applies the security baseline, and runs smoke tests):
+
+```powershell
+.\\start.ps1 -Mode Kubernetes
 ```
+
+Stop Kubernetes workloads without deleting the cluster or persistent volumes:
+
+```powershell
+.\\stop.ps1 -Mode Kubernetes
+```
+
+The lightweight LocalStack demo and the Calico/OpenBao security cluster are separate execution modes. Start both explicitly with `.\\start.ps1 -Mode All`; stop both with `.\\stop.ps1 -Mode All`. The default `start.ps1` mode is Kubernetes; the default `stop.ps1` mode is All.
 
 The cluster profile runs its own LocalStack instance and initializes its S3, DynamoDB, and SQS resources with a LocalStack ready hook. The deployment script builds and loads the API image into kind before applying manifests. The API is exposed at http://localhost:8080.
 
@@ -164,7 +173,7 @@ kubernetes/config/             kind cluster configuration
 kubernetes/namespaces/         Namespace, quotas and limits
 kubernetes/networking/         Network policies
 monitoring/                    Prometheus configuration
-scripts/                       Windows and shell lifecycle helpers
+start.ps1 / stop.ps1           Central Windows lifecycle entry points\nscripts/                       Internal deployment, validation and LocalStack helpers\nautomation/scripts/             LocalStack foundation helpers
 .github/workflows/             Continuous integration
 ```
 
@@ -174,7 +183,7 @@ scripts/                       Windows and shell lifecycle helpers
 - API inputs are validated; artifact keys reject path traversal.
 - The demo API has no authentication and is intended only for a trusted local environment. Do not expose it publicly.
 - LocalStack state persists in a Docker volume until `make clean`.
-- The optional security-enabled cluster profile in `kubernetes/config/kind-config.yaml` disables kindnet and installs Calico. Use `scripts/apply-security-baseline.ps1` and the live verifier in `security/BASELINE.md`; do not assume NetworkPolicy enforcement on the separate lightweight demo cluster.
+- The optional security-enabled cluster profile in `kubernetes/config/kind-config.yaml` disables kindnet and installs Calico. Use `start.ps1 -Mode Kubernetes` and the live verifier in `security/BASELINE.md`; do not assume NetworkPolicy enforcement on the separate lightweight demo cluster.
 - The cluster uses one control-plane node and two workers; reduce worker count on low-memory machines if needed.
 
 ## Troubleshooting

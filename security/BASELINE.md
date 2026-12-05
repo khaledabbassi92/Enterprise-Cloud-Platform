@@ -16,10 +16,10 @@ For a cluster already created from that configuration, keep it and run:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
-.\scripts\apply-security-baseline.ps1
+.\start.ps1 -Mode Kubernetes
 ```
 
-The deployment script installs the pinned local-path provisioner and Calico CNI, applies namespaces and the API ServiceAccount, creates or reuses local application credentials, deploys PostgreSQL and Redis, provisions OpenBao, applies NetworkPolicies, builds/loads the API image, deploys the API and TLS gateway, and runs OpenBao and network enforcement smoke tests.
+The Kubernetes start workflow invokes the existing deployment scripts. It installs the pinned local-path provisioner and Calico CNI, applies namespaces and the API ServiceAccount, creates or reuses local application credentials, deploys PostgreSQL and Redis, provisions OpenBao, applies NetworkPolicies, builds/loads the API image, deploys the API and TLS gateway, and runs OpenBao and network enforcement smoke tests.
 
 The credentials file is stored outside the repository at `%USERPROFILE%\.enterprise-platform\platform-credentials.json`. OpenBao's initialization/recovery material is stored separately at `%USERPROFILE%\.enterprise-platform\openbao-init.json`. Protect both files; never commit or share them. The bootstrap administrator password is generated on first deployment and can be recovered from the local credentials file.
 
