@@ -664,19 +664,27 @@ if (-not $SecretId) {
     throw 'OpenBao did not return an AppRole Secret ID.'
 }
 
-# Create/update Kubernetes AppRole Secret.
+# Create/update Kubernetes AppRole Secret without putting credentials in
+# kubectl command-line arguments.
 
-$AuthManifest = & kubectl create secret generic `
-    platform-api-openbao-auth `
-    -n platform `
-    "--from-literal=OPENBAO_ROLE_ID=$RoleId" `
-    "--from-literal=OPENBAO_SECRET_ID=$SecretId" `
-    --dry-run=client `
-    -o yaml
+$RoleIdEncoded = [Convert]::ToBase64String(
+    [Text.Encoding]::UTF8.GetBytes($RoleId)
+)
+$SecretIdEncoded = [Convert]::ToBase64String(
+    [Text.Encoding]::UTF8.GetBytes($SecretId)
+)
 
-if ($LASTEXITCODE -ne 0 -or -not $AuthManifest) {
-    throw 'Could not generate AppRole Kubernetes Secret manifest.'
-}
+$AuthManifest = @(
+    'apiVersion: v1',
+    'kind: Secret',
+    'metadata:',
+    '  name: platform-api-openbao-auth',
+    '  namespace: platform',
+    'type: Opaque',
+    'data:',
+    "  OPENBAO_ROLE_ID: $RoleIdEncoded",
+    "  OPENBAO_SECRET_ID: $SecretIdEncoded"
+) -join "`n"
 
 $AuthManifest | & kubectl apply -f - | Out-Host
 
