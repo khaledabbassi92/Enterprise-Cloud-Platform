@@ -225,11 +225,17 @@ try {
 
     # ---------- 6. Denied traffic (from test pods) ----------
     Write-Host "`n========== DENIED TRAFFIC =========="
+    # Negative paths that must remain blocked even between trusted workloads.
+    Test-TcpFromWorkload "Deny: gateway -> PostgreSQL" "platform" "deploy/platform-gateway" "postgres.platform.svc.cluster.local" 5432 "deny"
+    Test-TcpFromWorkload "Deny: PostgreSQL -> API" "platform" "statefulset/postgres" "platform-api.platform.svc.cluster.local" 8000 "deny"
+    Test-TcpFromWorkload "Deny: API -> gateway" "platform" "deploy/platform-api" "platform-gateway.platform.svc.cluster.local" 8443 "deny"
+
     if ($readyPods["platform/np-test-platform"]) {
         Test-TcpFromWorkload "Deny: untrusted platform pod -> API" "platform" "pod/np-test-platform" "platform-api.platform.svc.cluster.local" 8000 "deny"
         Test-TcpFromWorkload "Deny: untrusted platform pod -> PostgreSQL" "platform" "pod/np-test-platform" "postgres.platform.svc.cluster.local" 5432 "deny"
         Test-TcpFromWorkload "Deny: untrusted platform pod -> Redis" "platform" "pod/np-test-platform" "redis.platform.svc.cluster.local" 6379 "deny"
         Test-TcpFromWorkload "Deny: untrusted platform pod -> OpenBao" "platform" "pod/np-test-platform" "openbao.secrets.svc.cluster.local" 8200 "deny"
+        Test-TcpFromWorkload "Deny: untrusted platform pod -> gateway" "platform" "pod/np-test-platform" "platform-gateway.platform.svc.cluster.local" 8443 "deny"
     }
 
     if ($readyPods["default/np-test-default"]) {
