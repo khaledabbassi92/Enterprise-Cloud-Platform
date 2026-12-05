@@ -34,6 +34,13 @@ if command -v nc >/dev/null 2>&1; then
   elif printf '%s' "$output" | grep -Eqi 'timed out|timeout'; then echo "PROBE=timeout"
   elif printf '%s' "$output" | grep -Eqi 'refused|reset'; then echo "PROBE=refused"
   else echo "PROBE=unknown"; fi
+elif command -v busybox >/dev/null 2>&1; then
+  output=$(busybox nc -z -v -w 3 __H__ __P__ 2>&1); rc=$?
+  printf '%s\n' "$output"
+  if [ "$rc" -eq 0 ]; then echo "PROBE=connected"
+  elif printf '%s' "$output" | grep -Eqi 'timed out|timeout'; then echo "PROBE=timeout"
+  elif printf '%s' "$output" | grep -Eqi 'refused|reset'; then echo "PROBE=refused"
+  else echo "PROBE=unknown"; fi
 elif command -v python3 >/dev/null 2>&1; then
   python3 -c "import errno,socket,sys; s=socket.socket(); s.settimeout(3); r=s.connect_ex(('__H__', __P__)); print('PROBE=connected' if r==0 else 'PROBE=timeout' if r in (errno.ETIMEDOUT,10060) else 'PROBE=refused' if r in (errno.ECONNREFUSED,10061) else 'PROBE=unknown'); sys.exit(0 if r==0 else 1)"
 else
