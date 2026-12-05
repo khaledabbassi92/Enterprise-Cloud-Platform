@@ -35,6 +35,24 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "artifacts_encrypt
   }
 }
 
+resource "aws_s3_bucket_lifecycle_configuration" "artifacts_lifecycle" {
+  bucket = aws_s3_bucket.platform_artifacts.id
+
+  rule {
+    id     = "expire-artifacts"
+    status = "Enabled"
+
+    filter {}
+
+    expiration {
+      days = 365
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 90
+    }
+  }
+}
 resource "aws_dynamodb_table" "platform_metadata" {
   name         = "${var.project_name}-metadata"
   billing_mode = "PAY_PER_REQUEST"
