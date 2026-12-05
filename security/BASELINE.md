@@ -114,6 +114,7 @@ Do not delete a bound PVC to force a rollout; it contains database or secrets da
 - API and gateway run non-root with RuntimeDefault seccomp, dropped Linux capabilities, no privilege escalation and read-only root filesystems where supported.
 - The API ServiceAccount has token automount disabled and no Kubernetes RBAC permissions.
 - PostgreSQL and Redis accept inbound traffic only from the API under the supplied NetworkPolicies.
+- Redis additionally requires the per-deployment password stored in the Kubernetes Secret and loaded by the API from OpenBao; the readiness/liveness probes authenticate through `REDISCLI_AUTH`.
 - OpenBao accepts inbound traffic only from the API under the supplied NetworkPolicies.
 - OpenBao and gateway certificates are self-signed for local development. Clients must trust them explicitly. Do not use them for production.
 - OpenBao uses a single Shamir share/threshold of one in this local setup. This is convenient for a lab, not a recommended production recovery design.
