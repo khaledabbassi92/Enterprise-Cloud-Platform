@@ -1,4 +1,6 @@
 ﻿
+#checkov:skip=CKV_K8S_15:Local kind image is loaded directly into cluster nodes.
+#checkov:skip=CKV_K8S_43:Local image tag is built and loaded by the deployment script.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,10 +19,11 @@ spec:
         app: platform-api
     spec:
       serviceAccountName: platform-api
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
-        runAsUser: 1000
-        runAsGroup: 1000
+        runAsUser: 10001
+        runAsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
 
@@ -41,22 +44,21 @@ spec:
             - name: OPENBAO_CACERT
               value: "/var/run/openbao/ca.crt"
 
-            - name: OPENBAO_ROLE_ID
-              valueFrom:
-                secretKeyRef:
-                  name: platform-api-openbao-auth
-                  key: OPENBAO_ROLE_ID
+            - name: OPENBAO_ROLE_ID_FILE
+              value: "/var/run/openbao-auth/OPENBAO_ROLE_ID"
 
-            - name: OPENBAO_SECRET_ID
-              valueFrom:
-                secretKeyRef:
-                  name: platform-api-openbao-auth
-                  key: OPENBAO_SECRET_ID
+            - name: OPENBAO_SECRET_ID_FILE
+              value: "/var/run/openbao-auth/OPENBAO_SECRET_ID"
 
           volumeMounts:
             - name: openbao-ca
               mountPath: /var/run/openbao
               readOnly: true
+            - name: openbao-auth
+              mountPath: /var/run/openbao-auth
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
 
           readinessProbe:
             httpGet:
@@ -88,12 +90,18 @@ spec:
 
           securityContext:
             allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop:
                 - ALL
 
       volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: openbao-auth
+          secret:
+            secretName: platform-api-openbao-auth
+            defaultMode: 0440
         - name: openbao-ca
           secret:
             secretName: openbao-ca
