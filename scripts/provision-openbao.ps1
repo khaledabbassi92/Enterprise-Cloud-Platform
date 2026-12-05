@@ -9,7 +9,6 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 
-# Recovery material now lives in the project root.
 $keyFile = Join-Path $root 'openbao-init.json'
 
 $namespace = 'secrets'
@@ -44,7 +43,6 @@ function Invoke-Bao {
     $command += 'bao'
     $command += $BaoArgs
 
-    # Retry transient Kubernetes container-startup failures.
     for ($attempt = 1; $attempt -le 10; $attempt++) {
         $stderrFile = Join-Path $env:TEMP (
             'openbao-stderr-' + [guid]::NewGuid().ToString('N') + '.txt'
@@ -177,6 +175,10 @@ $existingTls = (
         --ignore-not-found -o name 2>$null | Out-String
 ).Trim()
 
+if ($LASTEXITCODE -ne 0) {
+    throw 'Could not inspect the OpenBao TLS Secret.'
+}
+
 if ($RotateTlsCertificate -and $existingTls) {
     & kubectl delete secret openbao-tls -n secrets
 
@@ -202,8 +204,8 @@ $caB64 = (
         -o 'jsonpath={.data.tls\.crt}' 2>$null | Out-String
 ).Trim()
 
-if (-not $caB64) {
-    throw 'openbao-tls has no tls.crt.'
+if ($LASTEXITCODE -ne 0 -or -not $caB64) {
+    throw 'openbao-tls has no readable tls.crt.'
 }
 
 $caFile = Join-Path $env:TEMP (
@@ -246,11 +248,6 @@ if ($LASTEXITCODE -ne 0) {
     throw 'OpenBao manifest apply failed.'
 }
 
-# Do not force a restart on every provisioning run.
-# Kubernetes automatically rolls out actual StatefulSet template changes.
-# Certificate rotation is the exception because the mounted certificate
-# needs to be reloaded by the OpenBao process.
-
 if ($RotateTlsCertificate) {
     & kubectl rollout restart statefulset/openbao -n secrets
 
@@ -269,7 +266,7 @@ for ($i = 0; $i -lt 90; $i++) {
             Out-String
     ).Trim()
 
-    if ($podText) {
+    if ($LASTEXITCODE -eq 0 -and $podText) {
         $podInfo = $podText | ConvertFrom-Json
 
         $containerStatus = @(
@@ -464,8 +461,13 @@ Write-Host 'Checking API runtime secrets...'
 
 $stagingText = (
     & kubectl get secret platform-api-secrets -n platform `
+        --ignore-not-found=true `
         -o json 2>$null | Out-String
 ).Trim()
+
+if ($LASTEXITCODE -ne 0) {
+    throw 'Could not inspect platform-api-secrets.'
+}
 
 $runtimeKeys = @(
     'DATABASE_URL'
@@ -537,7 +539,7 @@ $roleText = Invoke-Bao -BaoArgs @(
 
 $roleId = [string](($roleText | ConvertFrom-Json).data.role_id)
 
-# Preserve old SecretID for safe rotation.
+# Preserve previous AppRole credentials before replacing them.
 
 $previousSecretId = $null
 $previousRoleId = $null
@@ -545,16 +547,12 @@ $previousRoleId = $null
 $previousAuthText = (
     & kubectl get secret platform-api-openbao-auth `
         -n platform `
-        --ignore-not-found `
-        -o json | Out-String
+        --ignore-not-found=true `
+        -o json 2>$null | Out-String
 ).Trim()
 
 if ($LASTEXITCODE -ne 0) {
-    throw "Failed to inspect existing AppRole Kubernetes Secret."
-}
-
-if ($LASTEXITCODE -ne 0) {
-    throw "Failed to check existing platform-api-openbao-auth Secret."
+    throw 'Failed to inspect existing platform-api-openbao-auth Secret.'
 }
 
 if ($previousAuthText) {
@@ -588,8 +586,7 @@ if (-not $roleId -or -not $secretId) {
     throw 'OpenBao did not return AppRole credentials.'
 }
 
-# Store credentials in Kubernetes using the exact environment names
-# expected by the Python application.
+# Store credentials using the exact names expected by the API manifest.
 
 $authManifest = & kubectl create secret generic `
     platform-api-openbao-auth -n platform `
@@ -599,18 +596,6 @@ $authManifest = & kubectl create secret generic `
 
 if ($LASTEXITCODE -ne 0 -or -not $authManifest) {
     throw 'Could not create AppRole Secret manifest.'
-}
-
-$authManifest | & kubectl apply -f -
-
-if ($LASTEXITCODE -ne 0) {
-    throw 'Could not apply AppRole Kubernetes Secret.'
-}
-
-& kubectl get secret platform-api-openbao-auth -n platform | Out-Null
-
-if ($LASTEXITCODE -ne 0) {
-    throw 'AppRole Secret was not found after applying it.'
 }
 
 $authManifest | & kubectl apply -f - | Out-Null
@@ -646,19 +631,14 @@ if ($previousSecretId -and $previousRoleId -eq $roleId) {
     }
 }
 
-# Configure the API deployment:
-# - Remove the temporary staging Secret envFrom.
-# - Inject AppRole credentials using secretKeyRef.
-# - Mount the OpenBao CA certificate.
-# - Set OPENBAO_CACERT.
-# - Preserve the existing OPENBAO_ADDR.
+# Configure the API deployment to use OpenBao.
 
 $apiDeploymentText = (
     & kubectl get deployment platform-api -n platform `
         -o json 2>$null | Out-String
 ).Trim()
 
-if ($apiDeploymentText) {
+if ($LASTEXITCODE -eq 0 -and $apiDeploymentText) {
     $patch = @{
         spec = @{
             template = @{
@@ -741,6 +721,9 @@ if ($apiDeploymentText) {
         throw 'API rollout failed. Inspect platform-api logs.'
     }
 }
+elseif ($LASTEXITCODE -ne 0) {
+    Write-Warning 'platform-api deployment is not available yet. AppRole credentials were provisioned; the API deployment will be configured on the next run.'
+}
 else {
     Write-Warning 'platform-api deployment not found. AppRole credentials were provisioned but deployment integration was skipped.'
 }
@@ -749,7 +732,7 @@ else {
 
 if ($stagingText) {
     & kubectl delete secret platform-api-secrets `
-        -n platform --ignore-not-found
+        -n platform --ignore-not-found=true
 
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not remove temporary runtime-secret staging Secret.'

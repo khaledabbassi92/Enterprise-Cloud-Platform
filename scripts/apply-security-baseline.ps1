@@ -41,9 +41,7 @@ function Get-ExistingSecretValue {
         --ignore-not-found=true `
         -o json 2>$null
 
-    $exitCode = $LASTEXITCODE
-
-    if ($exitCode -ne 0) {
+    if ($LASTEXITCODE -ne 0) {
         throw "Failed querying Secret $Namespace/$Name"
     }
 
@@ -256,9 +254,7 @@ $credentials = [ordered]@{
 $credentials | ConvertTo-Json |
     Set-Content -Path $credentialFile -Encoding UTF8
 
-# IMPORTANT:
-# Apply the complete Secret exactly once.
-# Do not apply a second partial Secret manifest.
+# Apply the complete PostgreSQL/application Secret once.
 
 Apply-Secret -Name 'platform-secrets' -Namespace 'platform' -Values @{
     POSTGRES_DB              = 'platform'
@@ -292,7 +288,24 @@ foreach ($key in $requiredKeys) {
     }
 }
 
-Write-Host 'Application credentials verified.' -ForegroundColor Green
+# Create the temporary API staging Secret.
+# OpenBao will copy these values into secret/platform/runtime.
+
+$dbPasswordEncoded = [Uri]::EscapeDataString($dbPassword)
+
+$databaseUrl = "postgresql://platform:$dbPasswordEncoded@postgres.platform.svc.cluster.local:5432/platform"
+$redisUrl = 'redis://redis.platform.svc.cluster.local:6379/0'
+
+Apply-Secret -Name 'platform-api-secrets' -Namespace 'platform' -Values @{
+    DATABASE_URL             = $databaseUrl
+    REDIS_URL                = $redisUrl
+    JWT_SECRET               = $jwtSecret
+    BOOTSTRAP_ADMIN_USERNAME = 'platform-admin'
+    BOOTSTRAP_ADMIN_EMAIL    = 'admin@enterprise-platform.local'
+    BOOTSTRAP_ADMIN_PASSWORD = $bootstrapAdminPassword
+}
+
+Write-Host 'Application and API staging credentials verified.' -ForegroundColor Green
 
 # --------------------------------------------------
 # 4. PostgreSQL and Redis

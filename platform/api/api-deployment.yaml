@@ -1,8 +1,11 @@
-﻿apiVersion: apps/v1
+﻿
+apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: platform-api
   namespace: platform
+  labels:
+    app: platform-api
 spec:
   replicas: 1
   selector:
@@ -20,52 +23,61 @@ spec:
         runAsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
+
       containers:
         - name: api
-          # Must match the tag built and loaded into kind by apply-security-baseline.ps1.
-          image: enterprise-platform-api:0.2.0
+          image: platform-api:local
           imagePullPolicy: IfNotPresent
+
           ports:
             - name: http
               containerPort: 8000
-          envFrom:
-            # Optional: provision-openbao.ps1 deletes this staging Secret after
-            # seeding OpenBao. The API then loads its runtime config from OpenBao.
-            - secretRef:
-                name: platform-api-secrets
-                optional: true
+              protocol: TCP
+
           env:
             - name: OPENBAO_ADDR
               value: "https://openbao.secrets.svc.cluster.local:8200"
+
             - name: OPENBAO_CACERT
-              value: /var/run/openbao/ca.crt
+              value: "/var/run/openbao/ca.crt"
+
             - name: OPENBAO_ROLE_ID
               valueFrom:
                 secretKeyRef:
                   name: platform-api-openbao-auth
-                  key: role_id
+                  key: OPENBAO_ROLE_ID
+
             - name: OPENBAO_SECRET_ID
               valueFrom:
                 secretKeyRef:
                   name: platform-api-openbao-auth
-                  key: secret_id
+                  key: OPENBAO_SECRET_ID
+
           volumeMounts:
             - name: openbao-ca
               mountPath: /var/run/openbao
               readOnly: true
-          # The app exposes /health/live and /health/ready (not /healthz).
+
           readinessProbe:
             httpGet:
               path: /health/ready
               port: http
+              scheme: HTTP
             initialDelaySeconds: 10
             periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 6
+
           livenessProbe:
             httpGet:
               path: /health/live
               port: http
+              scheme: HTTP
             initialDelaySeconds: 20
             periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+
           resources:
             requests:
               cpu: 100m
@@ -73,30 +85,36 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
+
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
             capabilities:
               drop:
                 - ALL
+
       volumes:
         - name: openbao-ca
           secret:
-            # Copied into the platform namespace by provision-openbao.ps1.
             secretName: openbao-ca
             items:
               - key: ca.crt
                 path: ca.crt
+
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: platform-api
   namespace: platform
+  labels:
+    app: platform-api
 spec:
+  type: ClusterIP
   selector:
     app: platform-api
   ports:
     - name: http
       port: 8000
       targetPort: http
-  type: ClusterIP
+      protocol: TCP
