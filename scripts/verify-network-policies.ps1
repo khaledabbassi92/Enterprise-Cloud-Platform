@@ -45,27 +45,54 @@ function Add-Result {
     }) | Out-Null
 }
 
+
 function Test-TcpFromWorkload {
-    # Source is a workload reference such as deploy/platform-gateway or sts/postgres
-    param([string]$Name, [string]$Ns, [string]$Source, [string]$Target, [int]$Port, [ValidateSet("allow","deny")][string]$Expected)
+    param(
+        [string]$Name,
+        [string]$Ns,
+        [string]$Source,
+        [string]$Target,
+        [int]$Port,
+        [ValidateSet("allow","deny")]
+        [string]$Expected
+    )
 
-    $snippet = $probeTemplate.Replace('__H__', $Target).Replace('__P__', "$Port")
-    $r = Invoke-Kubectl @("exec", "-n", $Ns, $Source, "--", "sh", "-c", $snippet)
+    # Encode the hostname so it can be safely embedded in Python.
+    $hostHex = [BitConverter]::ToString(
+        [System.Text.Encoding]::UTF8.GetBytes($Target)
+    ).Replace("-", "")
 
-    if ($r.Output -match 'TOOL=(\w+) RC=(\d+)') {
-        $tool = $Matches[1]; $rc = [int]$Matches[2]
-        if ($tool -eq "none") {
-            Add-Result $Name $Expected "unknown" "INCONCLUSIVE" "No nc/python3/bash in $Source"
-            return
-        }
-        $actual = if ($rc -eq 0) { "allow" } else { "deny" }
+    # Run Python directly: no sh -c and no nested shell quoting.
+    $pythonCode = 'import socket; s=socket.socket(); s.settimeout(3); r=s.connect_ex((bytes.fromhex("__HEX__").decode(), __PORT__)); print("RESULT=" + ("allow" if r == 0 else "deny") + " ERRNO=" + str(r))'
+    $pythonCode = $pythonCode.Replace("__HEX__", $hostHex).Replace("__PORT__", "$Port")
+
+    $r = Invoke-Kubectl @(
+        "exec",
+        "-n", $Ns,
+        $Source,
+        "--",
+        "python3",
+        "-c",
+        $pythonCode
+    )
+
+    if ($r.Output -match 'RESULT=(allow|deny)\s+ERRNO=(\d+)') {
+        $actual = $Matches[1]
+        $errno = [int]$Matches[2]
         $status = if ($actual -eq $Expected) { "PASS" } else { "FAIL" }
-        Add-Result $Name $Expected $actual $status "probe=$tool rc=$rc"
+
+        Add-Result $Name $Expected $actual $status "python3 errno=$errno"
+        Write-Host "[$status] $Name : expected=$Expected actual=$actual"
+        return
     }
-    else {
-        Add-Result $Name $Expected "unknown" "ERROR" ("exec failed (exit {0}): {1}" -f $r.Code, $r.Output)
-    }
+
+    Add-Result $Name $Expected "unknown" "ERROR" (
+        "kubectl exec failed (exit {0}): {1}" -f $r.Code, $r.Output
+    )
+
+    Write-Host "[ERROR] $Name : $($r.Output)" -ForegroundColor Red
 }
+
 
 function Test-DnsFromPod {
     param([string]$Name, [string]$Ns, [string]$Pod, [string]$FqdnHost)

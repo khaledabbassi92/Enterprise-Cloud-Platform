@@ -15,9 +15,26 @@ $Container = 'openbao'
 
 $CredentialDirectory = Join-Path $env:USERPROFILE '.enterprise-platform'
 $RecoveryFile = Join-Path $CredentialDirectory 'openbao-init.json'
+$RepositoryRecoveryFile = Join-Path $Root 'openbao-init.json'
 
 New-Item -ItemType Directory -Path $CredentialDirectory -Force |
     Out-Null
+
+if (-not (Test-Path $RecoveryFile) -and
+    (Test-Path $RepositoryRecoveryFile)) {
+
+    Copy-Item -Path $RepositoryRecoveryFile `
+        -Destination $RecoveryFile `
+        -ErrorAction Stop
+
+    Write-Host "Restored recovery material from repository root."
+}
+
+if ((Test-Path $RecoveryFile) -and
+    (Test-Path $RepositoryRecoveryFile)) {
+
+    Write-Host "Both recovery-file locations exist; using user profile copy."
+}
 
 function Invoke-Kubectl {
     param(
@@ -155,22 +172,96 @@ IP.1 = 127.0.0.1
 }
 
 function Get-OpenBaoStatus {
-    $StatusText = Invoke-Bao -BaoArgs @(
+
+    $Arguments = @(
+        'exec',
+        '-n', $Namespace,
+        $Pod,
+        '-c', $Container,
+        '--',
+        'env',
+        'BAO_ADDR=https://127.0.0.1:8200',
+        'BAO_CACERT=/openbao/tls/tls.crt',
+        'bao',
         'status',
         '-format=json'
-    ) -AllowNonZero
+    )
+
+    $PreviousPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
 
     try {
-        $Status = $StatusText | ConvertFrom-Json -ErrorAction Stop
+        $RawOutput = & kubectl @Arguments 2>$null
+        $ExitCode = $LASTEXITCODE
 
-        if ($null -eq $Status.initialized -or $null -eq $Status.sealed) {
-            throw 'OpenBao status JSON is missing required fields.'
+        $StatusText = ($RawOutput | Out-String).Trim()
+
+        if ([string]::IsNullOrWhiteSpace($StatusText)) {
+            throw "OpenBao returned empty status output. Exit code: $ExitCode"
+        }
+
+        # OpenBao status can return a non-zero exit code when sealed.
+        # Exit code 2 is therefore accepted if valid status JSON exists.
+        if ($ExitCode -ne 0 -and $ExitCode -ne 2) {
+            throw "kubectl exec failed with exit code $ExitCode. Output: $StatusText"
+        }
+
+        # Extract the JSON object instead of assuming the complete
+        # command output consists exclusively of JSON.
+        $JsonStart = $StatusText.IndexOf('{')
+        $JsonEnd = $StatusText.LastIndexOf('}')
+
+        if ($JsonStart -lt 0 -or $JsonEnd -le $JsonStart) {
+            throw "No JSON object found in OpenBao response: $StatusText"
+        }
+
+        $JsonText = $StatusText.Substring(
+            $JsonStart,
+            $JsonEnd - $JsonStart + 1
+        )
+
+        $Status = $JsonText | ConvertFrom-Json -ErrorAction Stop
+
+        $InitializedProperty = $Status.PSObject.Properties['initialized']
+        $SealedProperty = $Status.PSObject.Properties['sealed']
+
+        if (-not $InitializedProperty -or -not $SealedProperty) {
+            throw @"
+OpenBao returned JSON, but required fields are absent.
+
+JSON received:
+$JsonText
+"@
+        }
+
+        if ($null -eq $InitializedProperty.Value -or
+            $null -eq $SealedProperty.Value) {
+            throw "OpenBao returned null initialization/seal status."
+        }
+
+        if ($InitializedProperty.Value -isnot [bool] -or
+            $SealedProperty.Value -isnot [bool]) {
+            throw "OpenBao returned invalid initialized/sealed field types."
+        }
+
+        # Supply optional fields without making them mandatory.
+        if (-not $Status.PSObject.Properties['t']) {
+            $Status | Add-Member -NotePropertyName t `
+                -NotePropertyValue 0
+        }
+
+        if (-not $Status.PSObject.Properties['progress']) {
+            $Status | Add-Member -NotePropertyName progress `
+                -NotePropertyValue 0
         }
 
         return $Status
     }
     catch {
-        throw "Could not parse OpenBao status:`n$StatusText`n$($_.Exception.Message)"
+        throw "Could not retrieve OpenBao status: $($_.Exception.Message)"
+    }
+    finally {
+        $ErrorActionPreference = $PreviousPreference
     }
 }
 
