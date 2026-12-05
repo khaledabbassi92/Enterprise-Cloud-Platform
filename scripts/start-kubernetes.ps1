@@ -167,5 +167,5 @@ catch {
     Write-Host ""
     Write-Host "Inspect the failed step, fix the error, then rerun:" -ForegroundColor Yellow
     Write-Host "  .\start.ps1 -Mode Kubernetes -ClusterName $ClusterName"
-    exit 1
+    throw
 }
