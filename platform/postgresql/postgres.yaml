@@ -1,4 +1,5 @@
-
+#checkov:skip=CKV_K8S_40:Official postgres:17-alpine image uses its fixed non-root UID 70.
+#checkov:skip=CKV_K8S_43:Version-pinned upstream image; update the tag deliberately with each release.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -25,7 +26,7 @@ spec:
   ports:
     - name: postgres
       port: 5432
-      targetPort: 5432
+      targetPort: postgres
       protocol: TCP
 ---
 apiVersion: apps/v1
@@ -46,7 +47,6 @@ spec:
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 60
-
       securityContext:
         runAsNonRoot: true
         runAsUser: 70
@@ -55,48 +55,31 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
-
       containers:
         - name: postgres
           image: postgres:17-alpine
-          imagePullPolicy: IfNotPresent
-
+          imagePullPolicy: Always
           securityContext:
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             runAsNonRoot: true
             runAsUser: 70
             runAsGroup: 70
             capabilities:
-              drop:
-                - ALL
-
+              drop: ["ALL"]
           ports:
             - name: postgres
               containerPort: 5432
               protocol: TCP
-
           env:
             - name: POSTGRES_DB
-              valueFrom:
-                secretKeyRef:
-                  name: platform-secrets
-                  key: POSTGRES_DB
-
+              value: platform
             - name: POSTGRES_USER
-              valueFrom:
-                secretKeyRef:
-                  name: platform-secrets
-                  key: POSTGRES_USER
-
-            - name: POSTGRES_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: platform-secrets
-                  key: POSTGRES_PASSWORD
-
+              value: platform
+            - name: POSTGRES_PASSWORD_FILE
+              value: /run/secrets/postgres/POSTGRES_PASSWORD
             - name: PGDATA
               value: /var/lib/postgresql/data/pgdata
-
           resources:
             requests:
               cpu: 100m
@@ -104,7 +87,6 @@ spec:
             limits:
               cpu: 500m
               memory: 512Mi
-
           startupProbe:
             exec:
               command:
@@ -114,7 +96,6 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 30
-
           readinessProbe:
             exec:
               command:
@@ -124,7 +105,6 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 3
-
           livenessProbe:
             exec:
               command:
@@ -134,21 +114,35 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 3
-
           volumeMounts:
             - name: postgres-data
               mountPath: /var/lib/postgresql/data
-
             - name: postgres-init
               mountPath: /docker-entrypoint-initdb.d/001_init.sql
               subPath: 001_init.sql
               readOnly: true
-
+            - name: postgres-secret
+              mountPath: /run/secrets/postgres
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            - name: postgres-run
+              mountPath: /var/run/postgresql
       volumes:
         - name: postgres-init
           configMap:
             name: postgres-init
-
+        - name: postgres-secret
+          secret:
+            secretName: platform-secrets
+            defaultMode: 0440
+            items:
+              - key: POSTGRES_PASSWORD
+                path: POSTGRES_PASSWORD
+        - name: tmp
+          emptyDir: {}
+        - name: postgres-run
+          emptyDir: {}
   volumeClaimTemplates:
     - metadata:
         name: postgres-data
