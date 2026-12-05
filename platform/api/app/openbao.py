@@ -12,6 +12,15 @@ import os
 
 import hvac
 
+def _read_secret(environment_name: str, file_environment_name: str) -> str:
+    """Read a bootstrap credential from a mounted file, with env fallback for local compatibility."""
+    file_path = os.getenv(file_environment_name, "")
+    if file_path:
+        with open(file_path, encoding="utf-8") as secret_file:
+            return secret_file.read().strip()
+    return os.getenv(environment_name, "")
+
+
 _REQUIRED_KEYS = (
     "DATABASE_URL",
     "REDIS_URL",
@@ -28,8 +37,8 @@ def load_runtime_secrets() -> None:
     if not address:
         return
 
-    role_id = os.getenv("OPENBAO_ROLE_ID", "")
-    secret_id = os.getenv("OPENBAO_SECRET_ID", "")
+    role_id = _read_secret("OPENBAO_ROLE_ID", "OPENBAO_ROLE_ID_FILE")
+    secret_id = _read_secret("OPENBAO_SECRET_ID", "OPENBAO_SECRET_ID_FILE")
     ca_cert = os.getenv("OPENBAO_CACERT", "/var/run/openbao/ca.crt")
     secret_path = os.getenv("OPENBAO_SECRET_PATH", "platform/runtime")
 
