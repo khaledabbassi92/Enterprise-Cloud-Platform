@@ -75,24 +75,27 @@ function Apply-Secret {
         [hashtable]$Values
     )
 
-    $kubectlArgs = @(
-        'create', 'secret', 'generic',
-        $Name,
-        '-n', $Namespace
+    # Never place secret values in kubectl command-line arguments.
+    # Kubernetes accepts base64-encoded Secret data from stdin.
+    $lines = @(
+        'apiVersion: v1',
+        'kind: Secret',
+        'metadata:',
+        "  name: $Name",
+        "  namespace: $Namespace",
+        'type: Opaque',
+        'data:'
     )
 
-    foreach ($key in $Values.Keys) {
-        $kubectlArgs += "--from-literal=$key=$($Values[$key])"
+    foreach ($key in ($Values.Keys | Sort-Object)) {
+        $plainText = [string]$Values[$key]
+        $encoded = [Convert]::ToBase64String(
+            [Text.Encoding]::UTF8.GetBytes($plainText)
+        )
+        $lines += "  ${key}: $encoded"
     }
 
-    $kubectlArgs += @('--dry-run=client', '-o', 'yaml')
-
-    $manifest = (& kubectl @kubectlArgs | Out-String)
-
-    if ($LASTEXITCODE -ne 0 -or -not $manifest) {
-        throw "Could not render Secret $Namespace/$Name."
-    }
-
+    $manifest = $lines -join "`n"
     $manifest | & kubectl apply -f - | Out-Host
 
     if ($LASTEXITCODE -ne 0) {
