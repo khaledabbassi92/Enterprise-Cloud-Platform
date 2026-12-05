@@ -294,7 +294,8 @@ foreach ($key in $requiredKeys) {
 $dbPasswordEncoded = [Uri]::EscapeDataString($dbPassword)
 
 $databaseUrl = "postgresql://platform:$dbPasswordEncoded@postgres.platform.svc.cluster.local:5432/platform"
-$redisUrl = 'redis://redis.platform.svc.cluster.local:6379/0'
+$redisPasswordEncoded = [Uri]::EscapeDataString($redisPassword)
+$redisUrl = "redis://:$redisPasswordEncoded@redis.platform.svc.cluster.local:6379/0"
 
 Apply-Secret -Name 'platform-api-secrets' -Namespace 'platform' -Values @{
     DATABASE_URL             = $databaseUrl
