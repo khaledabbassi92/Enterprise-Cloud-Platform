@@ -1,5 +1,4 @@
-
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $root = Split-Path $PSScriptRoot -Parent
 $evidenceDir = Join-Path $root 'evidence\security'
@@ -144,35 +143,65 @@ try {
         kubectl delete pod $p.Name -n $p.NS `
             --ignore-not-found *> $null
 
-        # BusyBox provides nc and nslookup without a Python runtime.
-        # Explicit restricted security settings satisfy Pod Security Standards.
-        $overrides = @{
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not remove existing test pod $($p.Name)"
+        }
+
+        # Use a complete Pod manifest. This avoids kubectl run --overrides,
+        # which was rejected as an invalid JSON document by kubectl v1.36.1.
+        $manifest = @{
+            apiVersion = 'v1'
+            kind = 'Pod'
+            metadata = @{
+                name = $p.Name
+                namespace = $p.NS
+            }
             spec = @{
+                restartPolicy = 'Never'
                 securityContext = @{
                     runAsNonRoot = $true
                     runAsUser = 10001
                     runAsGroup = 10001
-                    seccompProfile = @{ type = 'RuntimeDefault' }
+                    seccompProfile = @{
+                        type = 'RuntimeDefault'
+                    }
                 }
                 containers = @(
                     @{
                         name = $p.Name
+                        image = 'busybox:1.36.1'
+                        imagePullPolicy = 'IfNotPresent'
+                        command = @('sh', '-c')
+                        args = @('sleep 3600')
                         securityContext = @{
                             allowPrivilegeEscalation = $false
-                            capabilities = @{ drop = @('ALL') }
+                            capabilities = @{
+                                drop = @('ALL')
+                            }
                         }
                     }
                 )
             }
-        } | ConvertTo-Json -Depth 8 -Compress
+        }
 
-        kubectl run $p.Name -n $p.NS `
-            --image=busybox:1.36.1 `
-            --restart=Never `
-            --overrides $overrides `
-            --command -- sh -c 'sleep 3600'
+        $manifestJson = $manifest | ConvertTo-Json -Depth 12 -Compress
+        $manifestPath = Join-Path $env:TEMP "$($p.Name)-manifest.json"
 
-        if ($LASTEXITCODE -ne 0) {
+        try {
+            [System.IO.File]::WriteAllText(
+                $manifestPath,
+                $manifestJson,
+                [System.Text.UTF8Encoding]::new($false)
+            )
+
+            kubectl apply -f $manifestPath
+            $applyExitCode = $LASTEXITCODE
+        }
+        finally {
+            Remove-Item $manifestPath -Force -ErrorAction SilentlyContinue
+        }
+
+        if ($applyExitCode -ne 0) {
             throw "Failed creating $($p.Name)"
         }
     }

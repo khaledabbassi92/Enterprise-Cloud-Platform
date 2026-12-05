@@ -64,7 +64,12 @@ function Invoke-Bao {
     $ErrorActionPreference = 'Continue'
 
     try {
-        $Output = & kubectl @Arguments 2>&1
+        if ($AllowNonZero) {
+			$Output = & kubectl @Arguments 2>$null
+		}
+		else {
+			$Output = & kubectl @Arguments 2>&1
+		}
         $ExitCode = $LASTEXITCODE
         $Text = ($Output | Out-String).Trim()
 
@@ -156,10 +161,16 @@ function Get-OpenBaoStatus {
     ) -AllowNonZero
 
     try {
-        return ($StatusText | ConvertFrom-Json)
+        $Status = $StatusText | ConvertFrom-Json -ErrorAction Stop
+
+        if ($null -eq $Status.initialized -or $null -eq $Status.sealed) {
+            throw 'OpenBao status JSON is missing required fields.'
+        }
+
+        return $Status
     }
     catch {
-        throw "Could not parse OpenBao status:`n$StatusText"
+        throw "Could not parse OpenBao status:`n$StatusText`n$($_.Exception.Message)"
     }
 }
 
