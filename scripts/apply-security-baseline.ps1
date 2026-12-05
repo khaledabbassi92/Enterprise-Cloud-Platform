@@ -282,7 +282,10 @@ $secretObject = $secretJson | ConvertFrom-Json
 $requiredKeys = @(
     'POSTGRES_DB',
     'POSTGRES_USER',
-    'POSTGRES_PASSWORD'
+    'POSTGRES_PASSWORD',
+    'REDIS_PASSWORD',
+    'JWT_SECRET',
+    'BOOTSTRAP_ADMIN_PASSWORD'
 )
 
 foreach ($key in $requiredKeys) {
