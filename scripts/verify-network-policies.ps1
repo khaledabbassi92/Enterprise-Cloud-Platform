@@ -25,13 +25,20 @@ function Invoke-Kubectl {
     }
 }
 
-# Snippet runs inside the source container. Tries nc, then python3, then bash /dev/tcp.
-# Prints "TOOL=<name> RC=<code>" where RC 0 means the TCP connection succeeded.
+# Distinguish a policy timeout from an actively refused connection.
 $probeTemplate = @'
-if command -v nc >/dev/null 2>&1; then nc -z -w 3 __H__ __P__; echo "TOOL=nc RC=$?"
-elif command -v python3 >/dev/null 2>&1; then python3 -c "import socket,sys; s=socket.socket(); s.settimeout(3); sys.exit(s.connect_ex(('__H__', __P__)))"; echo "TOOL=python3 RC=$?"
-elif command -v bash >/dev/null 2>&1; then bash -c "timeout 3 bash -c 'echo > /dev/tcp/__H__/__P__'" 2>/dev/null; echo "TOOL=bash RC=$?"
-else echo "TOOL=none RC=127"; fi
+if command -v nc >/dev/null 2>&1; then
+  output=$(nc -z -v -w 3 __H__ __P__ 2>&1); rc=$?
+  printf '%s\n' "$output"
+  if [ "$rc" -eq 0 ]; then echo "PROBE=connected"
+  elif printf '%s' "$output" | grep -Eqi 'timed out|timeout'; then echo "PROBE=timeout"
+  elif printf '%s' "$output" | grep -Eqi 'refused|reset'; then echo "PROBE=refused"
+  else echo "PROBE=unknown"; fi
+elif command -v python3 >/dev/null 2>&1; then
+  python3 -c "import errno,socket,sys; s=socket.socket(); s.settimeout(3); r=s.connect_ex(('__H__', __P__)); print('PROBE=connected' if r==0 else 'PROBE=timeout' if r in (errno.ETIMEDOUT,10060) else 'PROBE=refused' if r in (errno.ECONNREFUSED,10061) else 'PROBE=unknown'); sys.exit(0 if r==0 else 1)"
+else
+  echo "PROBE=unavailable"
+fi
 '@
 
 function Add-Result {
@@ -46,25 +53,29 @@ function Add-Result {
 }
 
 function Test-TcpFromWorkload {
-    # Source is a workload reference such as deploy/platform-gateway or sts/postgres
     param([string]$Name, [string]$Ns, [string]$Source, [string]$Target, [int]$Port, [ValidateSet("allow","deny")][string]$Expected)
+
+    $sourceName = ($Source -split "/")[-1]
+    $sourceKey = "$Ns/$sourceName"
+    if ($Source -notlike "pod/*" -and $workloadReady.ContainsKey($sourceKey) -and -not $workloadReady[$sourceKey]) {
+        Add-Result $Name $Expected "unknown" "INCONCLUSIVE" "Source workload $Source is not Ready"
+        return
+    }
 
     $snippet = $probeTemplate.Replace('__H__', $Target).Replace('__P__', "$Port")
     $r = Invoke-Kubectl @("exec", "-n", $Ns, $Source, "--", "sh", "-c", $snippet)
-
-    if ($r.Output -match 'TOOL=(\w+) RC=(\d+)') {
-        $tool = $Matches[1]; $rc = [int]$Matches[2]
-        if ($tool -eq "none") {
-            Add-Result $Name $Expected "unknown" "INCONCLUSIVE" "No nc/python3/bash in $Source"
+    if ($r.Output -match 'PROBE=(connected|timeout|refused|unknown|unavailable)') {
+        $probe = $Matches[1]
+        if ($probe -in @("refused", "unknown", "unavailable")) {
+            Add-Result $Name $Expected "unknown" "INCONCLUSIVE" "TCP result '$probe'; cannot prove policy behavior. $($r.Output)"
             return
         }
-        $actual = if ($rc -eq 0) { "allow" } else { "deny" }
+        $actual = if ($probe -eq "connected") { "allow" } else { "deny" }
         $status = if ($actual -eq $Expected) { "PASS" } else { "FAIL" }
-        Add-Result $Name $Expected $actual $status "probe=$tool rc=$rc"
+        Add-Result $Name $Expected $actual $status "probe=$probe target=$Target port=$Port"
+        return
     }
-    else {
-        Add-Result $Name $Expected "unknown" "ERROR" ("exec failed (exit {0}): {1}" -f $r.Code, $r.Output)
-    }
+    Add-Result $Name $Expected "unknown" "ERROR" ("kubectl exec failed (exit {0}): {1}" -f $r.Code, $r.Output)
 }
 
 function Test-DnsFromPod {
@@ -80,29 +91,55 @@ function Test-DnsFromPod {
 function New-ProbePod {
     param([string]$Ns, [string]$Name)
 
-    Invoke-Kubectl @("delete", "pod", $Name, "-n", $Ns, "--ignore-not-found", "--wait=true") | Out-Null
-
-    # Explicit securityContext so the pod passes PodSecurity "restricted" if the namespace enforces it.
-    $overrides = @'
-{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"PODNAME","image":"IMAGE","command":["sleep","3600"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}
-'@
-    $overrides = $overrides.Replace("PODNAME", $Name).Replace("IMAGE", $ProbeImage).Trim()
-
-    $run = Invoke-Kubectl @("run", $Name, "-n", $Ns, "--image=$ProbeImage", "--restart=Never", "--overrides=$overrides")
-    if ($run.Code -ne 0) {
-        Write-Host "[RUN FAILED] $Ns/$Name : $($run.Output)" -ForegroundColor Red
+    $delete = Invoke-Kubectl @("delete", "pod", $Name, "-n", $Ns, "--ignore-not-found", "--wait=true")
+    if ($delete.Code -ne 0) {
+        Write-Host "[DELETE FAILED] $Ns/$Name : $($delete.Output)" -ForegroundColor Red
         return $false
     }
 
-    $w = Invoke-Kubectl @("wait", "--for=condition=Ready", "pod/$Name", "-n", $Ns, "--timeout=${WaitSeconds}s")
-    if ($w.Code -eq 0) { return $true }
+    # Use a complete manifest instead of kubectl run --overrides. This avoids
+    # PowerShell/native argument quoting issues that produce Invalid JSON Patch.
+    $manifest = @{
+        apiVersion = "v1"
+        kind = "Pod"
+        metadata = @{ name = $Name; namespace = $Ns }
+        spec = @{
+            restartPolicy = "Never"
+            automountServiceAccountToken = $false
+            securityContext = @{ runAsNonRoot = $true; runAsUser = 1000; seccompProfile = @{ type = "RuntimeDefault" } }
+            containers = @(@{
+                name = "probe"
+                image = $ProbeImage
+                imagePullPolicy = "IfNotPresent"
+                command = @("sleep", "3600")
+                securityContext = @{ allowPrivilegeEscalation = $false; capabilities = @{ drop = @("ALL") } }
+            })
+        }
+    }
 
-    # Print diagnostics so the failure is visible in the console and evidence.
-    $d = Invoke-Kubectl @("describe", "pod", $Name, "-n", $Ns)
-    $tail = ($d.Output -split "`n" | Select-Object -Last 15) -join "`n"
-    Write-Host "[NOT READY] $Ns/$Name diagnostics:" -ForegroundColor Yellow
-    Write-Host $tail
-    return $false
+    $tempFile = Join-Path $env:TEMP ("np-probe-{0}.json" -f [guid]::NewGuid().ToString("N"))
+    try {
+        $json = $manifest | ConvertTo-Json -Depth 20
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($tempFile, $json, $utf8NoBom)
+        $create = Invoke-Kubectl @("create", "-f", $tempFile)
+        if ($create.Code -ne 0) {
+            Write-Host "[CREATE FAILED] $Ns/$Name : $($create.Output)" -ForegroundColor Red
+            return $false
+        }
+        $wait = Invoke-Kubectl @("wait", "--for=condition=Ready", "pod/$Name", "-n", $Ns, "--timeout=${WaitSeconds}s")
+        if ($wait.Code -eq 0) {
+            Write-Host "[READY] $Ns/$Name" -ForegroundColor Green
+            return $true
+        }
+        $describe = Invoke-Kubectl @("describe", "pod", $Name, "-n", $Ns)
+        Write-Host "[NOT READY] $Ns/$Name diagnostics:" -ForegroundColor Yellow
+        Write-Host $describe.Output
+        return $false
+    }
+    finally {
+        if (Test-Path $tempFile) { Remove-Item $tempFile -Force }
+    }
 }
 
 function Remove-ProbePod {
@@ -140,9 +177,11 @@ $workloads = @(
     @{Ns="platform"; Ref="deployment/redis"},
     @{Ns="secrets";  Ref="statefulset/openbao"}
 )
+$workloadReady = @{}
 foreach ($w in $workloads) {
     $r = Invoke-Kubectl @("rollout", "status", $w.Ref, "-n", $w.Ns, "--timeout=60s")
     $label = $w.Ref.Split("/")[1]
+    $workloadReady["$($w.Ns)/$label"] = ($r.Code -eq 0)
     if ($r.Code -eq 0) {
         Write-Host "[READY] $label"
         Add-Result "Ready: $label" "ready" "ready" "PASS" ""
@@ -186,6 +225,13 @@ try {
 
     # ---------- 6. Denied traffic (from test pods) ----------
     Write-Host "`n========== DENIED TRAFFIC =========="
+    if ($readyPods["platform/np-test-platform"]) {
+        Test-TcpFromWorkload "Deny: untrusted platform pod -> API" "platform" "pod/np-test-platform" "platform-api.platform.svc.cluster.local" 8000 "deny"
+        Test-TcpFromWorkload "Deny: untrusted platform pod -> PostgreSQL" "platform" "pod/np-test-platform" "postgres.platform.svc.cluster.local" 5432 "deny"
+        Test-TcpFromWorkload "Deny: untrusted platform pod -> Redis" "platform" "pod/np-test-platform" "redis.platform.svc.cluster.local" 6379 "deny"
+        Test-TcpFromWorkload "Deny: untrusted platform pod -> OpenBao" "platform" "pod/np-test-platform" "openbao.secrets.svc.cluster.local" 8200 "deny"
+    }
+
     if ($readyPods["default/np-test-default"]) {
         Test-TcpFromWorkload "Deny: default ns -> PostgreSQL" "default" "pod/np-test-default" "postgres.platform.svc.cluster.local"            5432 "deny"
         Test-TcpFromWorkload "Deny: default ns -> Redis"      "default" "pod/np-test-default" "redis.platform.svc.cluster.local"               6379 "deny"
