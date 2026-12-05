@@ -61,3 +61,27 @@ jobs:
       - run: terraform fmt -check -diff -recursive
       - run: terraform init -backend=false -input=false
       - run: terraform validate
+
+  powershell-syntax:
+    name: PowerShell automation syntax
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse all PowerShell automation scripts
+        shell: powershell
+        run: |
+          $files = Get-ChildItem -Path scripts,automation -Filter *.ps1 -Recurse
+          foreach ($file in $files) {
+            $tokens = $null
+            $parseErrors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              $file.FullName,
+              [ref]$tokens,
+              [ref]$parseErrors
+            ) | Out-Null
+            if ($parseErrors.Count -gt 0) {
+              $parseErrors | Format-List
+              throw "PowerShell syntax error in $($file.FullName)"
+            }
+          }
+          Write-Host "Parsed $($files.Count) PowerShell scripts successfully."
