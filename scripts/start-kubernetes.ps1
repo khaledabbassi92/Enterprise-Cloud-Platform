@@ -81,6 +81,15 @@ try {
         }
     }
 
+    # A stopped kind cluster must become Ready before cluster-info checks run.
+    if ($ExistingNodes.Count -gt 0) {
+        Write-Step "Waiting for the existing Kubernetes cluster to recover"
+        & kubectl --context "kind-$ClusterName" wait --for=condition=Ready nodes --all --timeout=180s
+        if ($LASTEXITCODE -ne 0) {
+            throw "The existing Kubernetes cluster did not recover within 180 seconds."
+        }
+    }
+
     # 2. Create or reuse Kubernetes cluster.
     Write-Step "Creating or reusing Kubernetes cluster"
 
