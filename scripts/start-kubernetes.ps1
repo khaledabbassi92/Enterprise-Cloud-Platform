@@ -68,9 +68,15 @@ try {
         foreach ($Node in $ExistingNodes) {
             $Node = "$Node".Trim()
             if (-not $Node) { continue }
-            & docker start $Node | Out-Null
+            $NodeState = (& docker inspect --format '{{.State.Running}}' $Node 2>$null | Out-String).Trim()
             if ($LASTEXITCODE -ne 0) {
-                throw "Could not start existing kind node container: $Node"
+                throw "Could not inspect existing kind node container: $Node"
+            }
+            if ($NodeState -eq 'false') {
+                & docker start $Node | Out-Null
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Could not start existing kind node container: $Node"
+                }
             }
         }
     }
