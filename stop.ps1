@@ -1,18 +1,22 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Kubernetes', 'LocalStack', 'All')]
-    [string]$Mode = 'All',
+    [string]$Mode = 'Kubernetes',
     [string]$ClusterName = 'enterprise-platform'
 )
 
+Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $Root = $PSScriptRoot
-Set-Location $Root
 
 function Stop-KubernetesPlatform {
-    param([string]$Name)
+    param([Parameter(Mandatory)][string]$Name)
 
-    $nodes = @(& docker ps -a --filter "label=io.x-k8s.kind.cluster=$Name" --format "{{.Names}}" 2>$null | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    $nodes = @(
+        & docker ps -a --filter "label=io.x-k8s.kind.cluster=$Name" --format "{{.Names}}" 2>$null |
+            ForEach-Object { "$_".Trim() } |
+            Where-Object { $_ }
+    )
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not inspect Docker containers. Ensure Docker is available.'
     }
@@ -25,7 +29,10 @@ function Stop-KubernetesPlatform {
     $runningNodes = @()
     foreach ($node in $nodes) {
         $running = (& docker inspect --format '{{.State.Running}}' $node 2>$null | Out-String).Trim()
-        if ($LASTEXITCODE -eq 0 -and $running -eq 'true') {
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not inspect kind node container: $node"
+        }
+        if ($running -eq 'true') {
             $runningNodes += $node
         }
     }
@@ -35,8 +42,7 @@ function Stop-KubernetesPlatform {
         return
     }
 
-    # Scale workloads down while the API server is reachable. If it is not,
-    # stopping the kind containers still stops the cluster without deleting data.
+    # Gracefully scale the platform workloads down when the API is reachable.
     & kubectl --context "kind-$Name" get nodes | Out-Host
     if ($LASTEXITCODE -eq 0) {
         foreach ($namespace in @('platform', 'secrets')) {
@@ -65,7 +71,7 @@ function Stop-KubernetesPlatform {
 function Stop-LocalStackPlatform {
     $scriptPath = Join-Path $Root 'scripts/stop.ps1'
     if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
-        throw "LocalStack shutdown script not found: $scriptPath"
+        throw "LocalStack shutdown component not found: $scriptPath"
     }
 
     & $scriptPath
@@ -74,11 +80,24 @@ function Stop-LocalStackPlatform {
     }
 }
 
+Push-Location -LiteralPath $Root
 try {
-    Write-Host "ENTERPRISE CLOUD PLATFORM - STOP" -ForegroundColor Cyan
+    Write-Host 'ENTERPRISE CLOUD PLATFORM - STOP' -ForegroundColor Cyan
     Write-Host "Mode: $Mode" -ForegroundColor Gray
 
+    if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+        throw "Required command 'docker' was not found in PATH."
+    }
+
+    & docker info --format '{{.ServerVersion}}' 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Docker engine is unavailable. Start Docker Desktop and retry.'
+    }
+
     if ($Mode -in @('Kubernetes', 'All')) {
+        if (-not (Get-Command kubectl -ErrorAction SilentlyContinue)) {
+            throw "Required command 'kubectl' was not found in PATH."
+        }
         Stop-KubernetesPlatform -Name $ClusterName
     }
 
@@ -86,9 +105,12 @@ try {
         Stop-LocalStackPlatform
     }
 
-    Write-Host "`nRequested platform components stopped. Persistent data was not removed." -ForegroundColor Green
+    Write-Host "`nRequested platform components stopped. Persistent volumes and credentials were not removed." -ForegroundColor Green
 }
 catch {
-    Write-Host "`nSTOP FAILED: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Error "STOP FAILED: $($_.Exception.Message)"
     throw
+}
+finally {
+    Pop-Location
 }
