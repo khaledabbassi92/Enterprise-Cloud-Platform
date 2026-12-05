@@ -12,7 +12,6 @@ Set-Location $Root
 function Stop-KubernetesPlatform {
     param([string]$Name)
 
-    $context = "kind-$Name"
     $clusters = @(& kind get clusters 2>$null)
     if ($LASTEXITCODE -ne 0) {
         throw 'Could not query kind clusters. Ensure kind and Docker are available.'
@@ -23,21 +22,49 @@ function Stop-KubernetesPlatform {
         return
     }
 
-    & kubectl --context $context get nodes | Out-Host
-    if ($LASTEXITCODE -ne 0) {
-        throw "Kubernetes cluster '$context' is not reachable."
+    $nodes = @(& kind get nodes --name $Name 2>$null | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+    if ($LASTEXITCODE -ne 0 -or $nodes.Count -eq 0) {
+        throw "Could not enumerate node containers for kind cluster '$Name'."
     }
 
-    foreach ($namespace in @('platform', 'secrets')) {
-        foreach ($kind in @('deployment', 'statefulset')) {
-            & kubectl --context $context scale "$kind" --all --replicas=0 -n $namespace
-            if ($LASTEXITCODE -ne 0) {
-                throw "Failed scaling $kind workloads in namespace '$namespace'."
-            }
+    $runningNodes = @()
+    foreach ($node in $nodes) {
+        $running = (& docker inspect --format '{{.State.Running}}' $node 2>$null | Out-String).Trim()
+        if ($LASTEXITCODE -eq 0 -and $running -eq 'true') {
+            $runningNodes += $node
         }
     }
 
-    Write-Host "Kubernetes workloads stopped. Cluster and PVC data were preserved." -ForegroundColor Green
+    if ($runningNodes.Count -eq 0) {
+        Write-Host "kind cluster '$Name' is already stopped. Persistent data is preserved." -ForegroundColor Yellow
+        return
+    }
+
+    # Scale workloads down while the API server is reachable. If it is not,
+    # stopping the kind containers still stops the cluster without deleting data.
+    & kubectl --context "kind-$Name" get nodes | Out-Host
+    if ($LASTEXITCODE -eq 0) {
+        foreach ($namespace in @('platform', 'secrets')) {
+            foreach ($kind in @('deployment', 'statefulset')) {
+                & kubectl --context "kind-$Name" scale "$kind" --all --replicas=0 -n $namespace
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Failed scaling $kind workloads in namespace '$namespace'."
+                }
+            }
+        }
+    }
+    else {
+        Write-Warning 'Kubernetes API is unavailable; stopping node containers directly.'
+    }
+
+    foreach ($node in $runningNodes) {
+        & docker stop $node | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed stopping kind node container: $node"
+        }
+    }
+
+    Write-Host "Kubernetes cluster '$Name' stopped. Node containers and PVC data were preserved." -ForegroundColor Green
 }
 
 function Stop-LocalStackPlatform {

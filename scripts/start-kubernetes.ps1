@@ -59,6 +59,19 @@ try {
         -Name "Checking prerequisites" `
         -ScriptPath (Join-Path $Root "scripts/check-prerequisites.ps1")
 
+    # Resume existing kind node containers when the platform was stopped.
+    $ExistingNodes = @(& kind get nodes --name $ClusterName 2>$null)
+    if ($LASTEXITCODE -eq 0) {
+        foreach ($Node in $ExistingNodes) {
+            $Node = "$Node".Trim()
+            if (-not $Node) { continue }
+            & docker start $Node | Out-Null
+            if ($LASTEXITCODE -ne 0) {
+                throw "Could not start existing kind node container: $Node"
+            }
+        }
+    }
+
     # 2. Create or reuse Kubernetes cluster.
     Write-Step "Creating or reusing Kubernetes cluster"
 
