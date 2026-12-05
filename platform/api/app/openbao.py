@@ -12,6 +12,7 @@ import os
 
 import hvac
 
+
 def _read_secret(environment_name: str, file_environment_name: str) -> str:
     """Read a bootstrap credential from a mounted file, with env fallback for local compatibility."""
     file_path = os.getenv(file_environment_name, "")
