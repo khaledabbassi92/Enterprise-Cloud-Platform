@@ -120,7 +120,7 @@ function New-ProbePod {
     $tempFile = Join-Path $env:TEMP ("np-probe-{0}.json" -f [guid]::NewGuid().ToString("N"))
     try {
         $json = $manifest | ConvertTo-Json -Depth 20
-        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        $utf8NoBom = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList $false
         [System.IO.File]::WriteAllText($tempFile, $json, $utf8NoBom)
         $create = Invoke-Kubectl @("create", "-f", $tempFile)
         if ($create.Code -ne 0) {
