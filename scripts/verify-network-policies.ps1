@@ -1,4 +1,10 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿
+$ErrorActionPreference = 'Stop'
+
+# Prevent native kubectl stderr from terminating the script in PowerShell 7.
+if (Test-Path Variable:PSNativeCommandUseErrorActionPreference) {
+    $PSNativeCommandUseErrorActionPreference = $false
+}
 
 $root = Split-Path $PSScriptRoot -Parent
 $evidenceDir = Join-Path $root 'evidence\security'
@@ -17,27 +23,55 @@ function Add-Result {
 
     $actualText = if ($Actual) { 'connected' } else { 'blocked' }
     $passed = (($Expected -eq 'allow') -eq $Actual)
+    $result = if ($passed) { 'PASS' } else { 'FAIL' }
 
-    $rows.Add([pscustomobject]@{
-        Test = $Name
+    $row = [pscustomobject]@{
+        Test     = $Name
         Expected = $Expected
-        Actual = $actualText
-        Result = if ($passed) { 'PASS' } else { 'FAIL' }
-    })
+        Actual   = $actualText
+        Result   = $result
+    }
+
+    $rows.Add($row)
+
+    $color = if ($passed) { 'Green' } else { 'Red' }
+
+    Write-Host ("[{0}] {1} | Expected: {2} | Actual: {3}" -f `
+        $result, $Name, $Expected, $actualText) -ForegroundColor $color
+}
+
+function Invoke-Kubectl {
+    param([string[]]$Arguments)
+
+    $output = @(& kubectl @Arguments 2>&1)
+    $exitCode = $LASTEXITCODE
+
+    return [pscustomobject]@{
+        ExitCode = $exitCode
+        Output   = ($output -join "`n")
+    }
 }
 
 function Get-Pod {
-    param([string]$Namespace, [string]$Label)
+    param(
+        [string]$Namespace,
+        [string]$Label
+    )
 
-    $pod = kubectl get pods -n $Namespace -l $Label `
-        -o jsonpath='{.items[0].metadata.name}'
+    $result = Invoke-Kubectl @(
+        'get', 'pods',
+        '-n', $Namespace,
+        '-l', $Label,
+        '-o', 'jsonpath={.items[0].metadata.name}'
+    )
 
-    if ($LASTEXITCODE -ne 0 -or -not $pod) {
-        throw "Could not find pod: $Namespace / $Label"
+    if ($result.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($result.Output)) {
+        throw "Could not find pod: $Namespace / $Label. $($result.Output)"
     }
 
-    return $pod.Trim()
+    return $result.Output.Trim()
 }
+
 
 function Test-Tcp {
     param(
@@ -47,10 +81,48 @@ function Test-Tcp {
         [int]$Port
     )
 
-    kubectl exec -n $Namespace $Pod -- nc -z -w 4 $HostName $Port *> $null
+    Write-Host "  Checking $Namespace/$Pod -> ${HostName}:$Port"
 
-    return ($LASTEXITCODE -eq 0)
+    # First attempt: netcat.
+    $result = Invoke-Kubectl @(
+        'exec', '-n', $Namespace, $Pod, '--',
+        'nc', '-z', '-w', '4', $HostName, "$Port"
+    )
+
+    if ($result.ExitCode -eq 0) {
+        Write-Host '  Probe: nc succeeded.' -ForegroundColor DarkGreen
+        return $true
+    }
+
+    # Fall back to Python for images without netcat.
+    $pythonProbe = "import socket,sys; s=socket.socket(); s.settimeout(4); result=s.connect_ex((sys.argv[1],int(sys.argv[2]))); s.close(); sys.exit(0 if result==0 else 1)"
+
+    foreach ($pythonCommand in @('python3', 'python')) {
+        $result = Invoke-Kubectl @(
+            'exec', '-n', $Namespace, $Pod, '--',
+            $pythonCommand, '-c', $pythonProbe, $HostName, "$Port"
+        )
+
+        if ($result.ExitCode -eq 0) {
+            Write-Host "  Probe: $pythonCommand succeeded." -ForegroundColor DarkGreen
+            return $true
+        }
+
+        if ($result.Output -match 'executable file not found') {
+            continue
+        }
+
+        # Python exists and ran: nonzero means connection failed.
+        if ($result.Output -notmatch 'executable file not found') {
+            Write-Host "  Connection probe failed: $($result.Output)" -ForegroundColor DarkYellow
+            return $false
+        }
+    }
+
+    Write-Host '  ERROR: Neither nc nor Python is available.' -ForegroundColor Red
+    throw "No TCP probing utility available in $Namespace/$Pod"
 }
+
 
 function Test-Dns {
     param(
@@ -59,96 +131,192 @@ function Test-Dns {
         [string]$Hostname
     )
 
-    kubectl exec -n $Namespace $Pod -- busybox nslookup $Hostname *> $null
+    Write-Host "  Resolving $Hostname from $Namespace/$Pod"
 
-    return ($LASTEXITCODE -eq 0)
-}
+    # Official BusyBox image exposes nslookup as a direct applet.
+    $result = Invoke-Kubectl @(
+        'exec',
+        '-n', $Namespace,
+        $Pod,
+        '--',
+        'nslookup', $Hostname
+    )
 
-Write-Host "`n========== CALICO STATUS ==========" -ForegroundColor Cyan
-
-$calico = kubectl get daemonset calico-node -n kube-system -o json |
-    ConvertFrom-Json
-
-if ($LASTEXITCODE -ne 0 -or
-    $calico.status.numberReady -ne $calico.status.desiredNumberScheduled) {
-    throw 'Calico is not Ready on every node.'
-}
-
-Write-Host "Calico Ready: $($calico.status.numberReady)" -ForegroundColor Green
-
-Write-Host "`n========== REQUIRED POLICIES ==========" -ForegroundColor Cyan
-
-$required = @(
-    'platform/platform-default-deny',
-    'platform/platform-allow-dns',
-    'platform/gateway-ingress',
-    'platform/gateway-to-api',
-    'platform/api-from-gateway',
-    'platform/api-to-data-services',
-    'platform/postgres-from-api',
-    'platform/redis-from-api',
-    'secrets/secrets-default-deny',
-    'secrets/secrets-allow-dns',
-    'secrets/openbao-from-api'
-)
-
-$all = kubectl get networkpolicy -A -o json | ConvertFrom-Json
-
-if ($LASTEXITCODE -ne 0) {
-    throw 'Unable to retrieve NetworkPolicies.'
-}
-
-$present = @(
-    $all.items | ForEach-Object {
-        "$($_.metadata.namespace)/$($_.metadata.name)"
+    if ($result.ExitCode -eq 0) {
+        Write-Host $result.Output
+        return $true
     }
-)
 
-$missing = @($required | Where-Object { $_ -notin $present })
-
-if ($missing.Count -gt 0) {
-    throw "Missing policies: $($missing -join ', ')"
+    Write-Host "  DNS diagnostic: $($result.Output)" -ForegroundColor DarkYellow
+    return $false
 }
 
-Write-Host 'All required policies exist.' -ForegroundColor Green
+function Write-Section {
+    param([string]$Name)
 
-Write-Host "`n========== WORKLOAD READINESS ==========" -ForegroundColor Cyan
+    Write-Host "`n========== $Name ==========" -ForegroundColor Cyan
+}
 
-$workloads = @(
-    @{ Type = 'deployment'; Name = 'platform-api'; NS = 'platform' },
-    @{ Type = 'deployment'; Name = 'platform-gateway'; NS = 'platform' },
-    @{ Type = 'statefulset'; Name = 'postgres'; NS = 'platform' },
-    @{ Type = 'deployment'; Name = 'redis'; NS = 'platform' },
-    @{ Type = 'statefulset'; Name = 'openbao'; NS = 'secrets' }
-)
+function Write-Evidence {
+    $failed = @($rows | Where-Object { $_.Result -eq 'FAIL' })
 
-foreach ($w in $workloads) {
-    kubectl rollout status "$($w.Type)/$($w.Name)" `
-        -n $w.NS --timeout=60s
+    $summary = if ($failed.Count -eq 0) {
+        "All $($rows.Count) tests passed."
+    }
+    else {
+        "$($failed.Count) of $($rows.Count) tests failed."
+    }
 
-    if ($LASTEXITCODE -ne 0) {
-        throw "$($w.Name) is not Ready."
+    $md = @(
+        '# NetworkPolicy enforcement tests'
+        ''
+        "- Run: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
+        '- CNI: Calico'
+        "- Result: $summary"
+        ''
+        '| Test | Expected | Actual | Result |'
+        '|---|---|---|---|'
+    )
+
+    foreach ($r in $rows) {
+        $md += "| $($r.Test) | $($r.Expected) | $($r.Actual) | $($r.Result) |"
+    }
+
+    Set-Content -Path $evidenceFile -Value $md -Encoding UTF8
+
+    return [pscustomobject]@{
+        Failed = $failed
+        Summary = $summary
     }
 }
-
-Write-Host "`n========== TEST PODS ==========" -ForegroundColor Cyan
 
 $testPods = @(
     @{ Name = 'np-test-platform'; NS = 'platform' },
-    @{ Name = 'np-test-default'; NS = 'default' }
+    @{ Name = 'np-test-default'; NS = 'default' },
+    @{ Name = 'np-test-secrets'; NS = 'secrets' }
 )
 
-try {
-    foreach ($p in $testPods) {
-        kubectl delete pod $p.Name -n $p.NS `
-            --ignore-not-found *> $null
+$runFailed = $false
 
-        if ($LASTEXITCODE -ne 0) {
-            throw "Could not remove existing test pod $($p.Name)"
+try {
+    Write-Section 'CALICO STATUS'
+
+    $calicoResult = Invoke-Kubectl @(
+        'get', 'daemonset', 'calico-node',
+        '-n', 'kube-system',
+        '-o', 'json'
+    )
+
+    if ($calicoResult.ExitCode -ne 0) {
+        throw "Unable to retrieve Calico status: $($calicoResult.Output)"
+    }
+
+    $calico = $calicoResult.Output | ConvertFrom-Json
+
+    Write-Host "Desired: $($calico.status.desiredNumberScheduled)"
+    Write-Host "Ready:   $($calico.status.numberReady)"
+
+    if ($calico.status.numberReady -ne $calico.status.desiredNumberScheduled) {
+        throw 'Calico is not Ready on every node.'
+    }
+
+    Write-Host 'Calico is ready.' -ForegroundColor Green
+
+    Write-Section 'REQUIRED POLICIES'
+
+    $required = @(
+        'platform/platform-default-deny',
+        'platform/platform-allow-dns',
+        'platform/gateway-ingress',
+        'platform/gateway-to-api',
+        'platform/api-from-gateway',
+        'platform/api-to-data-services',
+        'platform/postgres-from-api',
+        'platform/redis-from-api',
+        'secrets/secrets-default-deny',
+        'secrets/secrets-allow-dns',
+        'secrets/openbao-from-api'
+    )
+
+    $policyResult = Invoke-Kubectl @(
+        'get', 'networkpolicy', '-A', '-o', 'json'
+    )
+
+    if ($policyResult.ExitCode -ne 0) {
+        throw "Unable to retrieve NetworkPolicies: $($policyResult.Output)"
+    }
+
+    $all = $policyResult.Output | ConvertFrom-Json
+
+    $present = @(
+        $all.items | ForEach-Object {
+            "$($_.metadata.namespace)/$($_.metadata.name)"
+        }
+    )
+
+    foreach ($policy in $required) {
+        if ($policy -in $present) {
+            Write-Host "[FOUND]   $policy" -ForegroundColor Green
+        }
+        else {
+            Write-Host "[MISSING] $policy" -ForegroundColor Red
+        }
+    }
+
+    $missing = @($required | Where-Object { $_ -notin $present })
+
+    if ($missing.Count -gt 0) {
+        throw "Missing policies: $($missing -join ', ')"
+    }
+
+    Write-Host 'All required policies exist.' -ForegroundColor Green
+
+    Write-Section 'WORKLOAD READINESS'
+
+    $workloads = @(
+        @{ Type = 'deployment'; Name = 'platform-api'; NS = 'platform' },
+        @{ Type = 'deployment'; Name = 'platform-gateway'; NS = 'platform' },
+        @{ Type = 'statefulset'; Name = 'postgres'; NS = 'platform' },
+        @{ Type = 'deployment'; Name = 'redis'; NS = 'platform' },
+        @{ Type = 'statefulset'; Name = 'openbao'; NS = 'secrets' }
+    )
+
+    foreach ($w in $workloads) {
+        Write-Host "Checking $($w.Type)/$($w.Name) in $($w.NS)..."
+
+        $result = Invoke-Kubectl @(
+            'rollout', 'status',
+            "$($w.Type)/$($w.Name)",
+            '-n', $w.NS,
+            '--timeout=60s'
+        )
+
+        if ($result.Output) {
+            Write-Host $result.Output
         }
 
-        # Use a complete Pod manifest. This avoids kubectl run --overrides,
-        # which was rejected as an invalid JSON document by kubectl v1.36.1.
+        if ($result.ExitCode -ne 0) {
+            throw "$($w.Name) is not Ready."
+        }
+
+        Write-Host "[READY] $($w.Name)" -ForegroundColor Green
+    }
+
+    Write-Section 'TEST PODS'
+
+    foreach ($p in $testPods) {
+        Write-Host "Preparing $($p.NS)/$($p.Name)..."
+
+        $delete = Invoke-Kubectl @(
+            'delete', 'pod', $p.Name,
+            '-n', $p.NS,
+            '--ignore-not-found'
+        )
+
+        if ($delete.ExitCode -ne 0) {
+            throw "Could not remove existing test pod $($p.Name): $($delete.Output)"
+        }
+
         $manifest = @{
             apiVersion = 'v1'
             kind = 'Pod'
@@ -184,8 +352,8 @@ try {
             }
         }
 
-        $manifestJson = $manifest | ConvertTo-Json -Depth 12 -Compress
         $manifestPath = Join-Path $env:TEMP "$($p.Name)-manifest.json"
+        $manifestJson = $manifest | ConvertTo-Json -Depth 12 -Compress
 
         try {
             [System.IO.File]::WriteAllText(
@@ -194,45 +362,61 @@ try {
                 [System.Text.UTF8Encoding]::new($false)
             )
 
-            kubectl apply -f $manifestPath
-            $applyExitCode = $LASTEXITCODE
+            $apply = Invoke-Kubectl @('apply', '-f', $manifestPath)
+
+            if ($apply.Output) {
+                Write-Host $apply.Output
+            }
+
+            if ($apply.ExitCode -ne 0) {
+                throw "Failed creating $($p.Name): $($apply.Output)"
+            }
         }
         finally {
             Remove-Item $manifestPath -Force -ErrorAction SilentlyContinue
         }
-
-        if ($applyExitCode -ne 0) {
-            throw "Failed creating $($p.Name)"
-        }
     }
 
     foreach ($p in $testPods) {
-        kubectl wait --for=condition=Ready `
-            "pod/$($p.Name)" -n $p.NS --timeout=180s
+        Write-Host "Waiting for $($p.NS)/$($p.Name)..."
 
-        if ($LASTEXITCODE -ne 0) {
-            throw "Test pod $($p.Name) did not become Ready."
+        $wait = Invoke-Kubectl @(
+            'wait',
+            '--for=condition=Ready',
+            "pod/$($p.Name)",
+            '-n', $p.NS,
+            '--timeout=180s'
+        )
+
+        if ($wait.Output) {
+            Write-Host $wait.Output
         }
+
+        if ($wait.ExitCode -ne 0) {
+            throw "Test pod $($p.Name) did not become Ready: $($wait.Output)"
+        }
+
+        Write-Host "[READY] $($p.Name)" -ForegroundColor Green
     }
 
     $api = Get-Pod 'platform' 'app=platform-api'
     $gateway = Get-Pod 'platform' 'app=platform-gateway'
-    $postgres = Get-Pod 'platform' 'app=postgres'
-    $redis = Get-Pod 'platform' 'app=redis'
-    $openbao = Get-Pod 'secrets' 'app=openbao'
 
-    Write-Host "`n========== DNS TESTS ==========" -ForegroundColor Cyan
+    Write-Host "`nAPI pod:     $api"
+    Write-Host "Gateway pod: $gateway"
 
-    Add-Result 'Platform test pod DNS' 'allow' `
+    Write-Section 'DNS TESTS'
+
+    Add-Result 'Platform test pod -> API DNS' 'allow' `
         (Test-Dns 'platform' 'np-test-platform' 'platform-api.platform.svc.cluster.local')
 
-    Add-Result 'API DNS' 'allow' `
-        (Test-Dns 'platform' $api 'postgres.platform.svc.cluster.local')
+    Add-Result 'Platform test pod -> PostgreSQL DNS' 'allow' `
+        (Test-Dns 'platform' 'np-test-platform' 'postgres.platform.svc.cluster.local')
 
-    Add-Result 'OpenBao DNS' 'allow' `
-        (Test-Dns 'secrets' $openbao 'openbao.secrets.svc.cluster.local')
+    Add-Result 'Secrets test pod -> OpenBao DNS' 'allow' `
+        (Test-Dns 'secrets' 'np-test-secrets' 'openbao.secrets.svc.cluster.local')
 
-    Write-Host "`n========== ALLOWED TRAFFIC ==========" -ForegroundColor Cyan
+    Write-Section 'ALLOWED TRAFFIC'
 
     Add-Result 'Gateway -> API' 'allow' `
         (Test-Tcp 'platform' $gateway 'platform-api.platform.svc.cluster.local' 8000)
@@ -246,7 +430,7 @@ try {
     Add-Result 'API -> OpenBao' 'allow' `
         (Test-Tcp 'platform' $api 'openbao.secrets.svc.cluster.local' 8200)
 
-    Write-Host "`n========== DENIED TRAFFIC ==========" -ForegroundColor Cyan
+    Write-Section 'DENIED TRAFFIC'
 
     Add-Result 'Untrusted platform -> API' 'deny' `
         (Test-Tcp 'platform' 'np-test-platform' 'platform-api.platform.svc.cluster.local' 8000)
@@ -260,58 +444,77 @@ try {
     Add-Result 'Untrusted platform -> OpenBao' 'deny' `
         (Test-Tcp 'platform' 'np-test-platform' 'openbao.secrets.svc.cluster.local' 8200)
 
-    Add-Result 'Default -> API' 'deny' `
+    Add-Result 'Default namespace -> API' 'deny' `
         (Test-Tcp 'default' 'np-test-default' 'platform-api.platform.svc.cluster.local' 8000)
 
-    Add-Result 'Default -> PostgreSQL' 'deny' `
+    Add-Result 'Default namespace -> PostgreSQL' 'deny' `
         (Test-Tcp 'default' 'np-test-default' 'postgres.platform.svc.cluster.local' 5432)
 
-    Add-Result 'Default -> Redis' 'deny' `
+    Add-Result 'Default namespace -> Redis' 'deny' `
         (Test-Tcp 'default' 'np-test-default' 'redis.platform.svc.cluster.local' 6379)
 
-    Add-Result 'Default -> OpenBao' 'deny' `
+    Add-Result 'Default namespace -> OpenBao' 'deny' `
         (Test-Tcp 'default' 'np-test-default' 'openbao.secrets.svc.cluster.local' 8200)
-
+}
+catch {
+    $runFailed = $true
+    Write-Host "`nSCRIPT ERROR: $($_.Exception.Message)" -ForegroundColor Red
 }
 finally {
+    Write-Section 'TEST POD CLEANUP'
+
     foreach ($p in $testPods) {
-        kubectl delete pod $p.Name -n $p.NS `
-            --ignore-not-found *> $null
+        $delete = Invoke-Kubectl @(
+            'delete', 'pod', $p.Name,
+            '-n', $p.NS,
+            '--ignore-not-found',
+            '--wait=false'
+        )
+
+        if ($delete.ExitCode -eq 0) {
+            Write-Host "[CLEANED] $($p.NS)/$($p.Name)" -ForegroundColor Green
+        }
+        else {
+            Write-Host "[CLEANUP ERROR] $($p.NS)/$($p.Name): $($delete.Output)" -ForegroundColor Red
+            $runFailed = $true
+        }
     }
 }
 
-Write-Host "`n========== RESULTS ==========" -ForegroundColor Cyan
+Write-Section 'FINAL RESULTS'
 
-$rows | Format-Table -AutoSize
-
-$failed = @($rows | Where-Object { $_.Result -eq 'FAIL' })
-
-$summary = if ($failed.Count -eq 0) {
-    "All $($rows.Count) tests passed."
-} else {
-    "$($failed.Count) of $($rows.Count) tests failed."
+if ($rows.Count -gt 0) {
+    $rows | Format-Table -AutoSize
+}
+else {
+    Write-Host 'No network tests were executed.' -ForegroundColor Yellow
 }
 
-$md = @(
-    '# NetworkPolicy enforcement tests'
-    ''
-    "- Run: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
-    '- CNI: Calico'
-    "- Result: $summary"
-    ''
-    '| Test | Expected | Actual | Result |'
-    '|---|---|---|---|'
+
+$report = Write-Evidence
+
+$hasFailures = $report.Failed.Count -gt 0
+$hasErrors = $runFailed
+
+if ($hasErrors) {
+    $finalSummary = "INCOMPLETE: Script encountered an execution error."
+}
+elseif ($hasFailures) {
+    $finalSummary = "FAILED: $($report.Failed.Count) test(s) failed."
+}
+else {
+    $finalSummary = "PASSED: All $($rows.Count) network tests passed."
+}
+
+Write-Host "`n$finalSummary" -ForegroundColor $(
+    if ($hasErrors -or $hasFailures) { 'Red' } else { 'Green' }
 )
 
-foreach ($r in $rows) {
-    $md += "| $($r.Test) | $($r.Expected) | $($r.Actual) | $($r.Result) |"
+Write-Host "Evidence file: $evidenceFile"
+
+if ($hasFailures -or $hasErrors) {
+    exit 1
 }
 
-Set-Content -Path $evidenceFile -Value $md -Encoding UTF8
+exit 0
 
-Write-Host "`n$summary" -ForegroundColor $(if ($failed.Count -eq 0) { 'Green' } else { 'Red' })
-Write-Host "Evidence: $evidenceFile"
-
-if ($failed.Count -gt 0) {
-    throw $summary
-}
