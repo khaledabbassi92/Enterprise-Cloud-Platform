@@ -1,6 +1,4 @@
 ﻿
-#checkov:skip=CKV_K8S_15:Local kind image is loaded directly into cluster nodes.
-#checkov:skip=CKV_K8S_43:Local image tag is built and loaded by the deployment script.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -8,6 +6,9 @@ metadata:
   namespace: platform
   labels:
     app: platform-api
+  annotations:
+    checkov.io/skip1: "CKV_K8S_15=The locally loaded kind image must use IfNotPresent."
+    checkov.io/skip2: "CKV_K8S_43=This locally built kind image is not published to a digest-addressable registry."
 spec:
   replicas: 1
   selector:
