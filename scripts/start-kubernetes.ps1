@@ -60,8 +60,11 @@ try {
         -ScriptPath (Join-Path $Root "scripts/check-prerequisites.ps1")
 
     # Resume existing kind node containers when the platform was stopped.
-    $ExistingNodes = @(& kind get nodes --name $ClusterName 2>$null)
-    if ($LASTEXITCODE -eq 0) {
+    $ExistingNodes = @(& docker ps -a --filter "label=io.x-k8s.kind.cluster=$ClusterName" --format "{{.Names}}" 2>$null)
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Could not inspect existing kind node containers.'
+    }
+    if ($ExistingNodes.Count -gt 0) {
         foreach ($Node in $ExistingNodes) {
             $Node = "$Node".Trim()
             if (-not $Node) { continue }

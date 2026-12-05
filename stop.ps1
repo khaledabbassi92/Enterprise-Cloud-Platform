@@ -12,19 +12,14 @@ Set-Location $Root
 function Stop-KubernetesPlatform {
     param([string]$Name)
 
-    $clusters = @(& kind get clusters 2>$null)
+    $nodes = @(& docker ps -a --filter "label=io.x-k8s.kind.cluster=$Name" --format "{{.Names}}" 2>$null | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
     if ($LASTEXITCODE -ne 0) {
-        throw 'Could not query kind clusters. Ensure kind and Docker are available.'
+        throw 'Could not inspect Docker containers. Ensure Docker is available.'
     }
 
-    if ($clusters -notcontains $Name) {
+    if ($nodes.Count -eq 0) {
         Write-Host "kind cluster '$Name' does not exist; Kubernetes stop skipped." -ForegroundColor Yellow
         return
-    }
-
-    $nodes = @(& kind get nodes --name $Name 2>$null | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
-    if ($LASTEXITCODE -ne 0 -or $nodes.Count -eq 0) {
-        throw "Could not enumerate node containers for kind cluster '$Name'."
     }
 
     $runningNodes = @()
