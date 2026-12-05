@@ -48,9 +48,7 @@ function Test-Tcp {
         [int]$Port
     )
 
-    kubectl exec -n $Namespace $Pod -- python -c `
-        'import socket,sys;s=socket.socket();s.settimeout(4);sys.exit(0 if s.connect_ex((sys.argv[1],int(sys.argv[2])))==0 else 1)' `
-        $HostName $Port *> $null
+    kubectl exec -n $Namespace $Pod -- nc -z -w 4 $HostName $Port *> $null
 
     return ($LASTEXITCODE -eq 0)
 }
@@ -62,9 +60,7 @@ function Test-Dns {
         [string]$Hostname
     )
 
-    kubectl exec -n $Namespace $Pod -- python -c `
-        'import socket,sys;socket.gethostbyname(sys.argv[1])' `
-        $Hostname *> $null
+    kubectl exec -n $Namespace $Pod -- nslookup $Hostname *> $null
 
     return ($LASTEXITCODE -eq 0)
 }
@@ -148,10 +144,33 @@ try {
         kubectl delete pod $p.Name -n $p.NS `
             --ignore-not-found *> $null
 
+        # BusyBox provides nc and nslookup without a Python runtime.
+        # Explicit restricted security settings satisfy Pod Security Standards.
+        $overrides = @{
+            spec = @{
+                securityContext = @{
+                    runAsNonRoot = $true
+                    runAsUser = 10001
+                    runAsGroup = 10001
+                    seccompProfile = @{ type = 'RuntimeDefault' }
+                }
+                containers = @(
+                    @{
+                        name = $p.Name
+                        securityContext = @{
+                            allowPrivilegeEscalation = $false
+                            capabilities = @{ drop = @('ALL') }
+                        }
+                    }
+                )
+            }
+        } | ConvertTo-Json -Depth 8 -Compress
+
         kubectl run $p.Name -n $p.NS `
-            --image=python:3.12-slim `
+            --image=busybox:1.36.1 `
             --restart=Never `
-            --command -- sleep 3600
+            --overrides $overrides `
+            --command -- sh -c 'sleep 3600'
 
         if ($LASTEXITCODE -ne 0) {
             throw "Failed creating $($p.Name)"
