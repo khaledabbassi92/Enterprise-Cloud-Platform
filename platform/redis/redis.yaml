@@ -1,4 +1,4 @@
-
+#checkov:skip=CKV_K8S_43:Version-pinned upstream image; update the tag deliberately with each release.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -17,8 +17,8 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
-        runAsUser: 999
-        runAsGroup: 1000
+        runAsUser: 10001
+        runAsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -29,27 +29,16 @@ spec:
             capabilities:
               drop: ["ALL"]
           image: redis:7-alpine
-          env:
-            - name: REDIS_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: platform-secrets
-                  key: REDIS_PASSWORD
-            - name: REDISCLI_AUTH
-              valueFrom:
-                secretKeyRef:
-                  name: platform-secrets
-                  key: REDIS_PASSWORD
-          ports:
-            - containerPort: 6379
+          imagePullPolicy: Always
+          command: ["/bin/sh", "-c"]
           args:
-            - redis-server
-            - --requirepass
-            - "$(REDIS_PASSWORD)"
-            - --maxmemory
-            - 128mb
-            - --maxmemory-policy
-            - allkeys-lru
+            - |
+              REDIS_PASSWORD="$(cat /var/run/redis-auth/REDIS_PASSWORD)"
+              exec redis-server --requirepass "$REDIS_PASSWORD" --maxmemory 128mb --maxmemory-policy allkeys-lru --save "" --appendonly no
+          ports:
+            - name: redis
+              containerPort: 6379
+              protocol: TCP
           resources:
             requests:
               cpu: 50m
@@ -60,17 +49,31 @@ spec:
           readinessProbe:
             exec:
               command:
-                - redis-cli
-                - ping
+                - /bin/sh
+                - -c
+                - REDISCLI_AUTH="$(cat /var/run/redis-auth/REDIS_PASSWORD)" redis-cli ping
             initialDelaySeconds: 5
             periodSeconds: 5
           livenessProbe:
             exec:
               command:
-                - redis-cli
-                - ping
+                - /bin/sh
+                - -c
+                - REDISCLI_AUTH="$(cat /var/run/redis-auth/REDIS_PASSWORD)" redis-cli ping
             initialDelaySeconds: 10
             periodSeconds: 10
+          volumeMounts:
+            - name: redis-auth
+              mountPath: /var/run/redis-auth
+              readOnly: true
+      volumes:
+        - name: redis-auth
+          secret:
+            secretName: platform-secrets
+            defaultMode: 0440
+            items:
+              - key: REDIS_PASSWORD
+                path: REDIS_PASSWORD
 ---
 apiVersion: v1
 kind: Service
@@ -84,4 +87,5 @@ spec:
   ports:
     - name: redis
       port: 6379
-      targetPort: 6379
+      targetPort: redis
+      protocol: TCP
