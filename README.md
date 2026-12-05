@@ -133,16 +133,16 @@ Terraform state is local and ignored by Git. **Do not point this configuration a
 Windows PowerShell (creates or reuses the kind cluster, applies the security baseline, and runs smoke tests):
 
 ```powershell
-.\\start.ps1 -Mode Kubernetes
+.\start.ps1 -Mode Kubernetes
 ```
 
 Stop Kubernetes workloads without deleting the cluster or persistent volumes:
 
 ```powershell
-.\\stop.ps1 -Mode Kubernetes
+.\stop.ps1 -Mode Kubernetes
 ```
 
-The lightweight LocalStack demo and the Calico/OpenBao security cluster are separate execution modes. Start both explicitly with `.\\start.ps1 -Mode All`; stop both with `.\\stop.ps1 -Mode All`. The default `start.ps1` mode is Kubernetes; the default `stop.ps1` mode is All.
+The lightweight LocalStack demo and the Calico/OpenBao security cluster are separate execution modes. Start both explicitly with `.\start.ps1 -Mode All`; stop both with `.\stop.ps1 -Mode All`. The default `start.ps1` mode is Kubernetes; the default `stop.ps1` mode is All.
 
 The cluster profile runs its own LocalStack instance and initializes its S3, DynamoDB, and SQS resources with a LocalStack ready hook. The deployment script builds and loads the API image into kind before applying manifests. The API is exposed at http://localhost:8080.
 

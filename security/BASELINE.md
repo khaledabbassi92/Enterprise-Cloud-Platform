@@ -6,18 +6,14 @@ This is a **local development and portfolio baseline**, not a production certifi
 
 Prerequisites: Docker Desktop running, `kind`, `kubectl`, OpenSSL (Git for Windows includes it), and PowerShell. Use the cluster profile in `kubernetes/config/kind-config.yaml`, which disables kindnet so Calico can provide NetworkPolicy enforcement.
 
-For a new cluster:
-
-```powershell
-kind create cluster --name enterprise-platform --config .\kubernetes\config\kind-config.yaml
-```
-
-For a cluster already created from that configuration, keep it and run:
+For a new or existing cluster, run the centralized lifecycle entry point:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
 .\start.ps1 -Mode Kubernetes
 ```
+
+The start workflow creates the configured kind cluster when it is absent, reuses it when present, and then applies the security baseline. It does not delete or recreate an existing cluster.
 
 The Kubernetes start workflow invokes the existing deployment scripts. It installs the pinned local-path provisioner and Calico CNI, applies namespaces and the API ServiceAccount, creates or reuses local application credentials, deploys PostgreSQL and Redis, provisions OpenBao, applies NetworkPolicies, builds/loads the API image, deploys the API and TLS gateway, and runs OpenBao and network enforcement smoke tests.
 
