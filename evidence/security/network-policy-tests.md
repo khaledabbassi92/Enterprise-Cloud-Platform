@@ -1,9 +1,9 @@
 ﻿# Network Policy Verification
 
-Run: 2026-12-05 19:18:52
+Run: 2026-12-05 19:23:12
 Probe image: nicolaka/netshoot:latest
 
-Summary: 16 PASS, 0 FAIL, 4 INCONCLUSIVE/ERROR
+Summary: 32 PASS, 0 FAIL, 0 INCONCLUSIVE/ERROR
 
 | Test | Expected | Actual | Result | Detail |
 |------|----------|--------|--------|--------|
@@ -23,19 +23,19 @@ Summary: 16 PASS, 0 FAIL, 4 INCONCLUSIVE/ERROR
 | Ready: postgres | ready | ready | PASS |  |
 | Ready: redis | ready | ready | PASS |  |
 | Ready: openbao | ready | ready | PASS |  |
-| Allow: gateway -> API | allow | unknown | ERROR | kubectl exec failed (exit 1): error: Internal error occurred: Internal error occurred: error executing command in container: failed to exec in container: failed to start exec "2807037ce241db72b8183d9200ab4229defe6a780b8a8f1b4deed48b10ef20a6": OCI runtime exec failed: exec failed: unable to start container process: exec: "python3": executable file not found in $PATH |
-| Allow: API -> PostgreSQL | allow | unknown | ERROR | kubectl exec failed (exit 1): File "<string>", line 1
-    import socket; s=socket.socket(); s.settimeout(3); r=s.connect_ex((bytes.fromhex(706F7374677265732E706C6174666F726D2E7376632E636C75737465722E6C6F63616C).decode(), 5432)); print(RESULT= + (allow if r == 0 else deny) + 
-                                                                                       ^
-SyntaxError: invalid decimal literal
-command terminated with exit code 1 |
-| Allow: API -> Redis | allow | unknown | ERROR | kubectl exec failed (exit 1): File "<string>", line 1
-    import socket; s=socket.socket(); s.settimeout(3); r=s.connect_ex((bytes.fromhex(72656469732E706C6174666F726D2E7376632E636C75737465722E6C6F63616C).decode(), 6379)); print(RESULT= + (allow if r == 0 else deny) + 
-                                                                                                   ^
-SyntaxError: invalid decimal literal
-command terminated with exit code 1 |
-| Allow: API -> OpenBao | allow | unknown | ERROR | kubectl exec failed (exit 1): File "<string>", line 1
-    import socket; s=socket.socket(); s.settimeout(3); r=s.connect_ex((bytes.fromhex(6F70656E62616F2E736563726574732E7376632E636C75737465722E6C6F63616C).decode(), 8200)); print(RESULT= + (allow if r == 0 else deny) + 
-                                                                                     ^
-SyntaxError: invalid decimal literal
-command terminated with exit code 1 |
+| Probe creation: platform/np-test-gateway | running | running | PASS | Readiness intentionally disabled. |
+| Probe creation: platform/np-test-api | running | running | PASS | Readiness intentionally disabled. |
+| Probe creation: default/np-test-default | running | running | PASS | Readiness intentionally disabled. |
+| Probe creation: secrets/np-test-secrets | running | running | PASS | Readiness intentionally disabled. |
+| DNS: platform API probe -> platform-api | resolve | resolved | PASS | platform-api.platform.svc.cluster.local |
+| DNS: platform API probe -> postgres | resolve | resolved | PASS | postgres.platform.svc.cluster.local |
+| DNS: secrets probe -> openbao | resolve | resolved | PASS | openbao.secrets.svc.cluster.local |
+| Allow: gateway -> API | allow | allow | PASS | nc exit=0; Connection to platform-api.platform.svc.cluster.local (10.96.26.115) 8000 port [tcp/*] succeeded! |
+| Allow: API -> PostgreSQL | allow | allow | PASS | nc exit=0; Connection to postgres.platform.svc.cluster.local (192.168.64.110) 5432 port [tcp/postgresql] succeeded! |
+| Allow: API -> Redis | allow | allow | PASS | nc exit=0; Connection to redis.platform.svc.cluster.local (10.96.248.181) 6379 port [tcp/redis] succeeded! |
+| Allow: API -> OpenBao | allow | allow | PASS | nc exit=0; Connection to openbao.secrets.svc.cluster.local (10.96.151.113) 8200 port [tcp/*] succeeded! |
+| Deny: default -> PostgreSQL | deny | deny | PASS | nc exit=1; nc: connect to postgres.platform.svc.cluster.local (192.168.64.110) port 5432 (tcp) timed out: Operation in progress command terminated with exit code 1 |
+| Deny: default -> Redis | deny | deny | PASS | nc exit=1; nc: connect to redis.platform.svc.cluster.local (10.96.248.181) port 6379 (tcp) timed out: Operation in progress command terminated with exit code 1 |
+| Deny: default -> OpenBao | deny | deny | PASS | nc exit=1; nc: connect to openbao.secrets.svc.cluster.local (10.96.151.113) port 8200 (tcp) timed out: Operation in progress command terminated with exit code 1 |
+| Deny: default -> API | deny | deny | PASS | nc exit=1; nc: connect to platform-api.platform.svc.cluster.local (10.96.26.115) port 8000 (tcp) timed out: Operation in progress command terminated with exit code 1 |
+| Deny: secrets -> PostgreSQL | deny | deny | PASS | nc exit=1; nc: connect to postgres.platform.svc.cluster.local (192.168.64.110) port 5432 (tcp) timed out: Operation in progress command terminated with exit code 1 |

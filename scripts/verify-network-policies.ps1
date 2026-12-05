@@ -1,248 +1,627 @@
-﻿#Requires -Version 5.1
+﻿
+#Requires -Version 5.1
 <#
 .SYNOPSIS
-  Verifies network policies for the Enterprise-Cloud-Platform cluster.
-  Runs allow and deny TCP tests plus DNS checks, writes an evidence file.
-  Exit codes: 0 = all PASS, 1 = at least one FAIL, 2 = INCONCLUSIVE or ERROR present.
+  Verifies Enterprise-Cloud-Platform Kubernetes network policies.
+.DESCRIPTION
+  Tests policy existence, workload readiness, DNS, allowed traffic and
+  denied traffic using dedicated Netshoot pods.
+  Exit codes: 0 = all PASS, 1 = FAIL, 2 = ERROR/INCONCLUSIVE.
 #>
+
 [CmdletBinding()]
 param(
     [string]$EvidenceDir = (Join-Path $PSScriptRoot "..\evidence\security"),
-    [string]$ProbeImage  = "nicolaka/netshoot:latest",
-    [int]$WaitSeconds    = 90
+    [string]$ProbeImage = "nicolaka/netshoot:latest",
+    [int]$WaitSeconds = 120
 )
 
 $ErrorActionPreference = "Continue"
-$results = New-Object System.Collections.Generic.List[object]
-$runStamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+$script:Results = [System.Collections.Generic.List[object]]::new()
+$script:Kubectl = (Get-Command kubectl -ErrorAction Stop).Source
+$RunStamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
 
 function Invoke-Kubectl {
     param([string[]]$KArgs)
-    $out = & kubectl @KArgs 2>&1
+
+    $output = & $script:Kubectl @KArgs 2>&1
+    $code = $LASTEXITCODE
+
     [pscustomobject]@{
-        Code   = $LASTEXITCODE
-        Output = (($out | ForEach-Object { "$_" }) -join "`n").Trim()
+        Code = $code
+        Output = (($output | ForEach-Object { "$_" }) -join "`n").Trim()
     }
 }
-
-# Snippet runs inside the source container. Tries nc, then python3, then bash /dev/tcp.
-# Prints "TOOL=<name> RC=<code>" where RC 0 means the TCP connection succeeded.
-$probeTemplate = @'
-if command -v nc >/dev/null 2>&1; then nc -z -w 3 __H__ __P__; echo "TOOL=nc RC=$?"
-elif command -v python3 >/dev/null 2>&1; then python3 -c "import socket,sys; s=socket.socket(); s.settimeout(3); sys.exit(s.connect_ex(('__H__', __P__)))"; echo "TOOL=python3 RC=$?"
-elif command -v bash >/dev/null 2>&1; then bash -c "timeout 3 bash -c 'echo > /dev/tcp/__H__/__P__'" 2>/dev/null; echo "TOOL=bash RC=$?"
-else echo "TOOL=none RC=127"; fi
-'@
 
 function Add-Result {
-    param($Name, $Expected, $Actual, $Status, $Detail)
-    $results.Add([pscustomobject]@{
-        Test     = $Name
-        Expected = $Expected
-        Actual   = $Actual
-        Result   = $Status
-        Detail   = $Detail
-    }) | Out-Null
-}
-
-
-function Test-TcpFromWorkload {
     param(
         [string]$Name,
-        [string]$Ns,
-        [string]$Source,
-        [string]$Target,
-        [int]$Port,
-        [ValidateSet("allow","deny")]
-        [string]$Expected
+        [string]$Expected,
+        [string]$Actual,
+        [string]$Status,
+        [string]$Detail = ""
     )
 
-    # Encode the hostname so it can be safely embedded in Python.
-    $hostHex = [BitConverter]::ToString(
-        [System.Text.Encoding]::UTF8.GetBytes($Target)
-    ).Replace("-", "")
+    $script:Results.Add([pscustomobject]@{
+        Test = $Name
+        Expected = $Expected
+        Actual = $Actual
+        Result = $Status
+        Detail = ($Detail -replace '[\r\n|]+', ' ').Trim()
+    }) | Out-Null
 
-    # Run Python directly: no sh -c and no nested shell quoting.
-    $pythonCode = 'import socket; s=socket.socket(); s.settimeout(3); r=s.connect_ex((bytes.fromhex("__HEX__").decode(), __PORT__)); print("RESULT=" + ("allow" if r == 0 else "deny") + " ERRNO=" + str(r))'
-    $pythonCode = $pythonCode.Replace("__HEX__", $hostHex).Replace("__PORT__", "$Port")
-
-    $r = Invoke-Kubectl @(
-        "exec",
-        "-n", $Ns,
-        $Source,
-        "--",
-        "python3",
-        "-c",
-        $pythonCode
-    )
-
-    if ($r.Output -match 'RESULT=(allow|deny)\s+ERRNO=(\d+)') {
-        $actual = $Matches[1]
-        $errno = [int]$Matches[2]
-        $status = if ($actual -eq $Expected) { "PASS" } else { "FAIL" }
-
-        Add-Result $Name $Expected $actual $status "python3 errno=$errno"
-        Write-Host "[$status] $Name : expected=$Expected actual=$actual"
-        return
+    $color = switch ($Status) {
+        "PASS" { "Green" }
+        "FAIL" { "Red" }
+        default { "Yellow" }
     }
 
-    Add-Result $Name $Expected "unknown" "ERROR" (
-        "kubectl exec failed (exit {0}): {1}" -f $r.Code, $r.Output
-    )
-
-    Write-Host "[ERROR] $Name : $($r.Output)" -ForegroundColor Red
-}
-
-
-function Test-DnsFromPod {
-    param([string]$Name, [string]$Ns, [string]$Pod, [string]$FqdnHost)
-    $r = Invoke-Kubectl @("exec", "-n", $Ns, $Pod, "--", "nslookup", $FqdnHost)
-    if ($r.Code -eq 0 -and $r.Output -match "Address") {
-        Add-Result $Name "allow" "connected" "PASS" $FqdnHost
-    } else {
-        Add-Result $Name "allow" "blocked" "FAIL" ("exit {0}: {1}" -f $r.Code, $r.Output)
-    }
+    Write-Host "[$Status] $Name : expected=$Expected actual=$Actual" -ForegroundColor $color
 }
 
 function New-ProbePod {
-    param([string]$Ns, [string]$Name)
+    param(
+        [string]$Namespace,
+        [string]$Name,
+        [hashtable]$Labels = @{}
+    )
 
-    Invoke-Kubectl @("delete", "pod", $Name, "-n", $Ns, "--ignore-not-found", "--wait=true") | Out-Null
+    Write-Host "Creating probe $Namespace/$Name..."
 
-    # Explicit securityContext so the pod passes PodSecurity "restricted" if the namespace enforces it.
-    $overrides = @'
-{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":1000,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"PODNAME","image":"IMAGE","command":["sleep","3600"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}
-'@
-    $overrides = $overrides.Replace("PODNAME", $Name).Replace("IMAGE", $ProbeImage).Trim()
+    $delete = Invoke-Kubectl @(
+        "delete", "pod", $Name,
+        "-n", $Namespace,
+        "--ignore-not-found=true",
+        "--wait=true",
+        "--timeout=30s"
+    )
 
-    $run = Invoke-Kubectl @("run", $Name, "-n", $Ns, "--image=$ProbeImage", "--restart=Never", "--overrides=$overrides")
-    if ($run.Code -ne 0) {
-        Write-Host "[RUN FAILED] $Ns/$Name : $($run.Output)" -ForegroundColor Red
+    if ($delete.Code -ne 0) {
+        Add-Result "Probe creation: $Namespace/$Name" "running" "unknown" "ERROR" $delete.Output
         return $false
     }
 
-    $w = Invoke-Kubectl @("wait", "--for=condition=Ready", "pod/$Name", "-n", $Ns, "--timeout=${WaitSeconds}s")
-    if ($w.Code -eq 0) { return $true }
+    $podLabels = @{
+        "network-policy-test" = "true"
+        "app.kubernetes.io/managed-by" = "network-policy-verifier"
+    }
 
-    # Print diagnostics so the failure is visible in the console and evidence.
-    $d = Invoke-Kubectl @("describe", "pod", $Name, "-n", $Ns)
-    $tail = ($d.Output -split "`n" | Select-Object -Last 15) -join "`n"
-    Write-Host "[NOT READY] $Ns/$Name diagnostics:" -ForegroundColor Yellow
-    Write-Host $tail
+    foreach ($key in $Labels.Keys) {
+        $podLabels[$key] = $Labels[$key]
+    }
+
+    # Readiness intentionally fails. This keeps selector-matched probe pods
+    # out of Kubernetes Service endpoints while still allowing kubectl exec.
+    $manifest = @{
+        apiVersion = "v1"
+        kind = "Pod"
+        metadata = @{
+            name = $Name
+            namespace = $Namespace
+            labels = $podLabels
+        }
+        spec = @{
+            restartPolicy = "Never"
+            securityContext = @{
+                runAsNonRoot = $true
+                runAsUser = 1000
+                runAsGroup = 1000
+                seccompProfile = @{
+                    type = "RuntimeDefault"
+                }
+            }
+            containers = @(
+                @{
+                    name = "probe"
+                    image = $ProbeImage
+                    imagePullPolicy = "IfNotPresent"
+                    command = @("sh", "-c", "sleep 3600")
+                    readinessProbe = @{
+                        exec = @{
+                            command = @("sh", "-c", "exit 1")
+                        }
+                        initialDelaySeconds = 1
+                        periodSeconds = 5
+                        failureThreshold = 1
+                    }
+                    securityContext = @{
+                        allowPrivilegeEscalation = $false
+                        capabilities = @{
+                            drop = @("ALL")
+                        }
+                    }
+                    resources = @{
+                        requests = @{
+                            cpu = "10m"
+                            memory = "16Mi"
+                        }
+                        limits = @{
+                            cpu = "100m"
+                            memory = "128Mi"
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    $tempFile = Join-Path $env:TEMP (
+        "np-probe-" + [guid]::NewGuid().ToString("N") + ".json"
+    )
+
+    try {
+        $manifest |
+            ConvertTo-Json -Depth 20 |
+            Set-Content -LiteralPath $tempFile -Encoding UTF8
+
+        $apply = Invoke-Kubectl @("apply", "-f", $tempFile)
+
+        if ($apply.Code -ne 0) {
+            Add-Result "Probe creation: $Namespace/$Name" "running" "not-created" "ERROR" $apply.Output
+            return $false
+        }
+    }
+    finally {
+        Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
+    }
+
+    $deadline = (Get-Date).AddSeconds($WaitSeconds)
+
+    while ((Get-Date) -lt $deadline) {
+        $get = Invoke-Kubectl @(
+            "get", "pod", $Name,
+            "-n", $Namespace,
+            "-o", "json"
+        )
+
+        if ($get.Code -eq 0 -and $get.Output) {
+            try {
+                $pod = $get.Output | ConvertFrom-Json
+
+                $container = @($pod.status.containerStatuses) |
+                    Where-Object { $_.name -eq "probe" } |
+                    Select-Object -First 1
+
+                if (
+                    $pod.status.phase -eq "Running" -and
+                    $container -and
+                    $container.state.running
+                ) {
+                    Add-Result "Probe creation: $Namespace/$Name" `
+                        "running" "running" "PASS" `
+                        "Readiness intentionally disabled."
+                    return $true
+                }
+
+                if ($pod.status.phase -in @("Failed", "Succeeded")) {
+                    break
+                }
+            }
+            catch {
+                # Continue polling while Kubernetes publishes status.
+            }
+        }
+
+        Start-Sleep -Seconds 2
+    }
+
+    $describe = Invoke-Kubectl @(
+        "describe", "pod", $Name, "-n", $Namespace
+    )
+
+    Add-Result "Probe creation: $Namespace/$Name" `
+        "running" "not-running" "ERROR" $describe.Output
+
     return $false
 }
 
+function Test-Dns {
+    param(
+        [string]$Name,
+        [string]$Namespace,
+        [string]$Pod,
+        [string]$HostName
+    )
+
+    $r = Invoke-Kubectl @(
+        "exec", "-n", $Namespace,
+        "pod/$Pod", "--",
+        "nslookup", $HostName
+    )
+
+    if ($r.Code -eq 0 -and $r.Output -match "(?im)Address:\s*\d") {
+        Add-Result $Name "resolve" "resolved" "PASS" $HostName
+    }
+    else {
+        Add-Result $Name "resolve" "not-resolved" "FAIL" (
+            "exit=$($r.Code); $($r.Output)"
+        )
+    }
+}
+
+function Test-Tcp {
+    param(
+        [string]$Name,
+        [string]$Namespace,
+        [string]$SourcePod,
+        [string]$Target,
+        [int]$Port,
+        [ValidateSet("allow", "deny")]
+        [string]$Expected
+    )
+
+    # Netshoot provides nc. Verbose output lets us distinguish a dropped
+    # connection (timeout) from a reachable host with a closed port.
+    $r = Invoke-Kubectl @(
+        "exec", "-n", $Namespace,
+        "pod/$SourcePod", "--",
+        "nc", "-z", "-v", "-w", "4",
+        $Target, "$Port"
+    )
+
+    if ($r.Code -eq 0) {
+        $actual = "allow"
+    }
+    elseif (
+        $r.Output -match '(?i)timed out|operation timed out|i/o timeout'
+    ) {
+        $actual = "deny"
+    }
+    elseif (
+        $r.Output -match '(?i)connection refused|actively refused'
+    ) {
+        $actual = "reject"
+    }
+    elseif (
+        $r.Output -match '(?i)bad address|name or service not known|temporary failure in name resolution|no such host|executable file not found|unable to upgrade connection|container not found|pod not found'
+    ) {
+        Add-Result $Name $Expected "unknown" "ERROR" (
+            "exit=$($r.Code); $($r.Output)"
+        )
+        return
+    }
+    else {
+        Add-Result $Name $Expected "unknown" "ERROR" (
+            "exit=$($r.Code); $($r.Output)"
+        )
+        return
+    }
+
+    $status = if ($actual -eq $Expected) { "PASS" } else { "FAIL" }
+
+    Add-Result $Name $Expected $actual $status (
+        "nc exit=$($r.Code); $($r.Output)"
+    )
+}
+
 function Remove-ProbePod {
-    param([string]$Ns, [string]$Name)
-    Invoke-Kubectl @("delete", "pod", $Name, "-n", $Ns, "--ignore-not-found", "--wait=false") | Out-Null
-    Write-Host "[CLEANED] $Ns/$Name"
-}
+    param(
+        [string]$Namespace,
+        [string]$Name
+    )
 
-# ---------- 1. Required policies ----------
-Write-Host "`n========== REQUIRED POLICIES =========="
-$required = @(
-    "platform/platform-default-deny", "platform/platform-allow-dns", "platform/gateway-ingress",
-    "platform/gateway-to-api", "platform/api-from-gateway", "platform/api-to-data-services",
-    "platform/postgres-from-api", "platform/redis-from-api",
-    "secrets/secrets-default-deny", "secrets/secrets-allow-dns", "secrets/openbao-from-api"
-)
-foreach ($item in $required) {
-    $ns, $pol = $item.Split("/")
-    $r = Invoke-Kubectl @("get", "networkpolicy", $pol, "-n", $ns, "-o", "name")
-    if ($r.Code -eq 0) {
-        Write-Host "[FOUND]   $item"
-        Add-Result "Policy exists: $item" "present" "present" "PASS" ""
-    } else {
-        Write-Host "[MISSING] $item"
-        Add-Result "Policy exists: $item" "present" "missing" "FAIL" $r.Output
+    $r = Invoke-Kubectl @(
+        "delete", "pod", $Name,
+        "-n", $Namespace,
+        "--ignore-not-found=true",
+        "--wait=false"
+    )
+
+    if ($r.Code -ne 0) {
+        Write-Warning "Cleanup failed for $Namespace/$Name : $($r.Output)"
+    }
+    else {
+        Write-Host "[CLEANED] $Namespace/$Name"
     }
 }
 
-# ---------- 2. Workload readiness ----------
-Write-Host "`n========== WORKLOAD READINESS =========="
-$workloads = @(
-    @{Ns="platform"; Ref="deploy/platform-api"},
-    @{Ns="platform"; Ref="deploy/platform-gateway"},
-    @{Ns="platform"; Ref="statefulset/postgres"},
-    @{Ns="platform"; Ref="deployment/redis"},
-    @{Ns="secrets";  Ref="statefulset/openbao"}
-)
-foreach ($w in $workloads) {
-    $r = Invoke-Kubectl @("rollout", "status", $w.Ref, "-n", $w.Ns, "--timeout=60s")
-    $label = $w.Ref.Split("/")[1]
-    if ($r.Code -eq 0) {
-        Write-Host "[READY] $label"
-        Add-Result "Ready: $label" "ready" "ready" "PASS" ""
-    } else {
-        Write-Host "[NOT READY] $label"
-        Add-Result "Ready: $label" "ready" "not ready" "FAIL" $r.Output
-    }
-}
-
-# ---------- 3. Test pods ----------
-Write-Host "`n========== TEST PODS =========="
-$pods = @(
-    @{Ns="platform"; Name="np-test-platform"},
-    @{Ns="default";  Name="np-test-default"},
-    @{Ns="secrets";  Name="np-test-secrets"}
-)
-$readyPods = @{}
 try {
-    foreach ($p in $pods) {
-        $ok = New-ProbePod -Ns $p.Ns -Name $p.Name
-        $readyPods["$($p.Ns)/$($p.Name)"] = $ok
-        Write-Host ("[{0}] {1}/{2}" -f ($(if ($ok) {"READY"} else {"NOT READY"}), $p.Ns, $p.Name))
+    # ------------------------------------------------------------
+    # 1. Required NetworkPolicies
+    # ------------------------------------------------------------
+
+    Write-Host "`n========== REQUIRED POLICIES =========="
+
+    $required = @(
+        "platform/platform-default-deny",
+        "platform/platform-allow-dns",
+        "platform/gateway-ingress",
+        "platform/gateway-to-api",
+        "platform/api-from-gateway",
+        "platform/api-to-data-services",
+        "platform/postgres-from-api",
+        "platform/redis-from-api",
+        "secrets/secrets-default-deny",
+        "secrets/secrets-allow-dns",
+        "secrets/openbao-from-api"
+    )
+
+    foreach ($item in $required) {
+        $parts = $item.Split("/")
+        $namespace = $parts[0]
+        $policy = $parts[1]
+
+        $r = Invoke-Kubectl @(
+            "get", "networkpolicy", $policy,
+            "-n", $namespace, "-o", "name"
+        )
+
+        if ($r.Code -eq 0) {
+            Add-Result "Policy exists: $item" "present" "present" "PASS"
+        }
+        else {
+            Add-Result "Policy exists: $item" "present" "missing" "FAIL" $r.Output
+        }
     }
 
-    # ---------- 4. DNS ----------
+    # ------------------------------------------------------------
+    # 2. Workload readiness
+    # ------------------------------------------------------------
+
+    Write-Host "`n========== WORKLOAD READINESS =========="
+
+    $workloads = @(
+        @{ Namespace = "platform"; Ref = "deployment/platform-api" },
+        @{ Namespace = "platform"; Ref = "deployment/platform-gateway" },
+        @{ Namespace = "platform"; Ref = "statefulset/postgres" },
+        @{ Namespace = "platform"; Ref = "deployment/redis" },
+        @{ Namespace = "secrets"; Ref = "statefulset/openbao" }
+    )
+
+    foreach ($workload in $workloads) {
+        $r = Invoke-Kubectl @(
+            "rollout", "status", $workload.Ref,
+            "-n", $workload.Namespace,
+            "--timeout=60s"
+        )
+
+        $name = $workload.Ref.Split("/")[1]
+
+        if ($r.Code -eq 0) {
+            Add-Result "Ready: $name" "ready" "ready" "PASS"
+        }
+        else {
+            Add-Result "Ready: $name" "ready" "not-ready" "FAIL" $r.Output
+        }
+    }
+
+    # ------------------------------------------------------------
+    # 3. Dedicated test pods
+    # ------------------------------------------------------------
+
+    Write-Host "`n========== TEST PODS =========="
+
+    $probeSpecs = @(
+        @{
+            Namespace = "platform"
+            Name = "np-test-gateway"
+            Labels = @{ app = "platform-gateway" }
+        },
+        @{
+            Namespace = "platform"
+            Name = "np-test-api"
+            Labels = @{ app = "platform-api" }
+        },
+        @{
+            Namespace = "default"
+            Name = "np-test-default"
+            Labels = @{}
+        },
+        @{
+            Namespace = "secrets"
+            Name = "np-test-secrets"
+            Labels = @{}
+        }
+    )
+
+    $ready = @{}
+
+    foreach ($spec in $probeSpecs) {
+        $key = "$($spec.Namespace)/$($spec.Name)"
+
+        $ready[$key] = New-ProbePod `
+            -Namespace $spec.Namespace `
+            -Name $spec.Name `
+            -Labels $spec.Labels
+    }
+
+    # ------------------------------------------------------------
+    # 4. DNS tests
+    # ------------------------------------------------------------
+
     Write-Host "`n========== DNS TESTS =========="
-    if ($readyPods["platform/np-test-platform"]) {
-        Test-DnsFromPod "DNS: platform pod -> platform-api" "platform" "np-test-platform" "platform-api.platform.svc.cluster.local"
-        Test-DnsFromPod "DNS: platform pod -> postgres"     "platform" "np-test-platform" "postgres.platform.svc.cluster.local"
+
+    if ($ready["platform/np-test-api"]) {
+        Test-Dns `
+            "DNS: platform API probe -> platform-api" `
+            "platform" "np-test-api" `
+            "platform-api.platform.svc.cluster.local"
+
+        Test-Dns `
+            "DNS: platform API probe -> postgres" `
+            "platform" "np-test-api" `
+            "postgres.platform.svc.cluster.local"
     }
-    if ($readyPods["secrets/np-test-secrets"]) {
-        Test-DnsFromPod "DNS: secrets pod -> openbao" "secrets" "np-test-secrets" "openbao.secrets.svc.cluster.local"
+    else {
+        Add-Result "DNS: platform API probe -> platform-api" `
+            "resolve" "skipped" "INCONCLUSIVE" "API probe unavailable."
+
+        Add-Result "DNS: platform API probe -> postgres" `
+            "resolve" "skipped" "INCONCLUSIVE" "API probe unavailable."
     }
 
-    # ---------- 5. Allowed traffic (from real workloads) ----------
+    if ($ready["secrets/np-test-secrets"]) {
+        Test-Dns `
+            "DNS: secrets probe -> openbao" `
+            "secrets" "np-test-secrets" `
+            "openbao.secrets.svc.cluster.local"
+    }
+    else {
+        Add-Result "DNS: secrets probe -> openbao" `
+            "resolve" "skipped" "INCONCLUSIVE" "Secrets probe unavailable."
+    }
+
+    # ------------------------------------------------------------
+    # 5. Allowed traffic
+    # ------------------------------------------------------------
+
     Write-Host "`n========== ALLOWED TRAFFIC =========="
-    Test-TcpFromWorkload "Allow: gateway -> API"        "platform" "deploy/platform-gateway" "platform-api.platform.svc.cluster.local" 8000 "allow"
-    Test-TcpFromWorkload "Allow: API -> PostgreSQL"     "platform" "deploy/platform-api"     "postgres.platform.svc.cluster.local"            5432 "allow"
-    Test-TcpFromWorkload "Allow: API -> Redis"          "platform" "deploy/platform-api"     "redis.platform.svc.cluster.local"               6379 "allow"
-    Test-TcpFromWorkload "Allow: API -> OpenBao"        "platform" "deploy/platform-api"     "openbao.secrets.svc.cluster.local"              8200 "allow"
 
-    # ---------- 6. Denied traffic (from test pods) ----------
-    Write-Host "`n========== DENIED TRAFFIC =========="
-    if ($readyPods["default/np-test-default"]) {
-        Test-TcpFromWorkload "Deny: default ns -> PostgreSQL" "default" "pod/np-test-default" "postgres.platform.svc.cluster.local"            5432 "deny"
-        Test-TcpFromWorkload "Deny: default ns -> Redis"      "default" "pod/np-test-default" "redis.platform.svc.cluster.local"               6379 "deny"
-        Test-TcpFromWorkload "Deny: default ns -> OpenBao"    "default" "pod/np-test-default" "openbao.secrets.svc.cluster.local"              8200 "deny"
-        Test-TcpFromWorkload "Deny: default ns -> API"        "default" "pod/np-test-default" "platform-api.platform.svc.cluster.local"        8000 "deny"
+    $allowedTests = @(
+        @{
+            Name = "Allow: gateway -> API"
+            Namespace = "platform"
+            Pod = "np-test-gateway"
+            Key = "platform/np-test-gateway"
+            Host = "platform-api.platform.svc.cluster.local"
+            Port = 8000
+        },
+        @{
+            Name = "Allow: API -> PostgreSQL"
+            Namespace = "platform"
+            Pod = "np-test-api"
+            Key = "platform/np-test-api"
+            Host = "postgres.platform.svc.cluster.local"
+            Port = 5432
+        },
+        @{
+            Name = "Allow: API -> Redis"
+            Namespace = "platform"
+            Pod = "np-test-api"
+            Key = "platform/np-test-api"
+            Host = "redis.platform.svc.cluster.local"
+            Port = 6379
+        },
+        @{
+            Name = "Allow: API -> OpenBao"
+            Namespace = "platform"
+            Pod = "np-test-api"
+            Key = "platform/np-test-api"
+            Host = "openbao.secrets.svc.cluster.local"
+            Port = 8200
+        }
+    )
+
+    foreach ($test in $allowedTests) {
+        if ($ready[$test.Key]) {
+            Test-Tcp `
+                $test.Name `
+                $test.Namespace `
+                $test.Pod `
+                $test.Host `
+                $test.Port `
+                "allow"
+        }
+        else {
+            Add-Result $test.Name "allow" "skipped" "INCONCLUSIVE" "Source probe unavailable."
+        }
     }
-    if ($readyPods["secrets/np-test-secrets"]) {
-        Test-TcpFromWorkload "Deny: secrets ns -> PostgreSQL" "secrets" "pod/np-test-secrets" "postgres.platform.svc.cluster.local"            5432 "deny"
+
+    # ------------------------------------------------------------
+    # 6. Denied traffic
+    # ------------------------------------------------------------
+
+    Write-Host "`n========== DENIED TRAFFIC =========="
+
+    $deniedTests = @(
+        @{
+            Name = "Deny: default -> PostgreSQL"
+            Namespace = "default"
+            Pod = "np-test-default"
+            Key = "default/np-test-default"
+            Host = "postgres.platform.svc.cluster.local"
+            Port = 5432
+        },
+        @{
+            Name = "Deny: default -> Redis"
+            Namespace = "default"
+            Pod = "np-test-default"
+            Key = "default/np-test-default"
+            Host = "redis.platform.svc.cluster.local"
+            Port = 6379
+        },
+        @{
+            Name = "Deny: default -> OpenBao"
+            Namespace = "default"
+            Pod = "np-test-default"
+            Key = "default/np-test-default"
+            Host = "openbao.secrets.svc.cluster.local"
+            Port = 8200
+        },
+        @{
+            Name = "Deny: default -> API"
+            Namespace = "default"
+            Pod = "np-test-default"
+            Key = "default/np-test-default"
+            Host = "platform-api.platform.svc.cluster.local"
+            Port = 8000
+        },
+        @{
+            Name = "Deny: secrets -> PostgreSQL"
+            Namespace = "secrets"
+            Pod = "np-test-secrets"
+            Key = "secrets/np-test-secrets"
+            Host = "postgres.platform.svc.cluster.local"
+            Port = 5432
+        }
+    )
+
+    foreach ($test in $deniedTests) {
+        if ($ready[$test.Key]) {
+            Test-Tcp `
+                $test.Name `
+                $test.Namespace `
+                $test.Pod `
+                $test.Host `
+                $test.Port `
+                "deny"
+        }
+        else {
+            Add-Result $test.Name "deny" "skipped" "INCONCLUSIVE" "Source probe unavailable."
+        }
     }
 }
 finally {
+    # ------------------------------------------------------------
+    # 7. Cleanup
+    # ------------------------------------------------------------
+
     Write-Host "`n========== TEST POD CLEANUP =========="
-    foreach ($p in $pods) { Remove-ProbePod -Ns $p.Ns -Name $p.Name }
+
+    Remove-ProbePod "platform" "np-test-gateway"
+    Remove-ProbePod "platform" "np-test-api"
+    Remove-ProbePod "default" "np-test-default"
+    Remove-ProbePod "secrets" "np-test-secrets"
 }
 
-# ---------- 7. Summary and evidence ----------
+# ------------------------------------------------------------
+# 8. Evidence and final result
+# ------------------------------------------------------------
+
 Write-Host "`n========== FINAL RESULTS =========="
-$results | Format-Table Test, Expected, Actual, Result -AutoSize | Out-String | Write-Host
 
-$pass  = ($results | Where-Object Result -eq "PASS").Count
-$fail  = ($results | Where-Object Result -eq "FAIL").Count
-$other = ($results | Where-Object { $_.Result -in @("INCONCLUSIVE","ERROR") }).Count
+$script:Results |
+    Format-Table Test, Expected, Actual, Result -AutoSize |
+    Out-String |
+    Write-Host
 
-if (-not (Test-Path $EvidenceDir)) { New-Item -ItemType Directory -Path $EvidenceDir | Out-Null }
+$pass = @($script:Results | Where-Object Result -eq "PASS").Count
+$fail = @($script:Results | Where-Object Result -eq "FAIL").Count
+$other = @(
+    $script:Results |
+        Where-Object { $_.Result -in @("ERROR", "INCONCLUSIVE") }
+).Count
+
+if (-not (Test-Path $EvidenceDir)) {
+    New-Item -ItemType Directory -Path $EvidenceDir -Force | Out-Null
+}
+
 $evidence = Join-Path $EvidenceDir "network-policy-tests.md"
 
 $lines = @(
     "# Network Policy Verification",
     "",
-    "Run: $runStamp",
+    "Run: $RunStamp",
     "Probe image: $ProbeImage",
     "",
     "Summary: $pass PASS, $fail FAIL, $other INCONCLUSIVE/ERROR",
@@ -250,12 +629,24 @@ $lines = @(
     "| Test | Expected | Actual | Result | Detail |",
     "|------|----------|--------|--------|--------|"
 )
-foreach ($r in $results) {
-    $lines += "| $($r.Test) | $($r.Expected) | $($r.Actual) | $($r.Result) | $($r.Detail) |"
+
+foreach ($result in $script:Results) {
+    $lines += "| $($result.Test) | $($result.Expected) | $($result.Actual) | $($result.Result) | $($result.Detail) |"
 }
-$lines | Set-Content -Path $evidence -Encoding UTF8
+
+$lines | Set-Content -LiteralPath $evidence -Encoding UTF8
+
 Write-Host "`nEvidence written: $evidence"
 
-if ($fail -gt 0)          { Write-Host "RESULT: FAIL ($fail failing)"; exit 1 }
-if ($other -gt 0)         { Write-Host "RESULT: INCOMPLETE ($other inconclusive or errored)"; exit 2 }
-Write-Host "RESULT: ALL PASS"; exit 0
+if ($fail -gt 0) {
+    Write-Host "RESULT: FAIL ($fail failing)"
+    exit 1
+}
+
+if ($other -gt 0) {
+    Write-Host "RESULT: INCOMPLETE ($other inconclusive or errored)"
+    exit 2
+}
+
+Write-Host "RESULT: ALL PASS"
+exit 0
