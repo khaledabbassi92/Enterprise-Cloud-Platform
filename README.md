@@ -22,7 +22,7 @@ flowchart TB
   API --> DB[(PostgreSQL)]
   API --> Redis[(Redis)]
   API --> Bao[OpenBao KV v2 via AppRole]
-  Stop[stop.ps1] --> Shutdown[Controlled platform shutdown]
+  Shutdown[shutdown.ps1] --> Shutdown[Controlled platform shutdown]
   Shutdown --> Cluster
 ```
 
@@ -94,7 +94,7 @@ kubectl get networkpolicies -A
 ### Controlled shutdown
 
 ```powershell
-.\stop.ps1
+.\shutdown.ps1
 ```
 
 This performs an orderly shutdown of platform workloads and stops the kind node containers. It preserves the kind cluster definition and persistent-volume data. It does **not** delete the cluster or its data.
@@ -108,10 +108,10 @@ The lightweight cloud-service demo remains a separate profile:
 ```powershell
 .\start.ps1 -Mode LocalStack
 # controlled shutdown of that profile
-.\stop.ps1 -Mode LocalStack
+.\shutdown.ps1 -Mode LocalStack
 ```
 
-Use `-Mode All` only when you explicitly want both independent profiles running at the same time. The default `start.ps1` and `stop.ps1` commands operate the primary Kubernetes security platform.
+Use `-Mode All` only when you explicitly want both independent profiles running at the same time. The default `start.ps1` and `shutdown.ps1` commands operate the primary Kubernetes security platform.
 
 ## Tests and quality
 
@@ -171,7 +171,7 @@ kubernetes/config/             kind cluster configuration
 kubernetes/namespaces/         Namespace, quotas and limits
 kubernetes/networking/         Network policies
 monitoring/                    Prometheus configuration
-start.ps1 / stop.ps1           Central Windows lifecycle entry points\nscripts/                       Internal deployment, validation and LocalStack helpers\nautomation/scripts/             LocalStack foundation helpers
+start.ps1 / shutdown.ps1           Central Windows lifecycle entry points\nscripts/                       Internal deployment, validation and LocalStack helpers\nautomation/scripts/             LocalStack foundation helpers
 .github/workflows/             Continuous integration
 ```
 
