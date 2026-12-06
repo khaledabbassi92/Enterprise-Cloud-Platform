@@ -377,7 +377,7 @@ Invoke-KubectlChecked rollout status deployment/platform-api `
 
 Write-Host '[8/9] Enabling gateway TLS...' -ForegroundColor Cyan
 
-Invoke-ScriptChecked '.\scripts\enable-gateway-tls.ps1'
+Invoke-ScriptChecked '.\scripts\kubernetes\enable-gateway-tls.ps1'
 
 Invoke-KubectlChecked apply -f .\platform\gateway\
 
@@ -400,4 +400,4 @@ Write-Host ''
 Write-Host 'Security baseline deployment finished.' -ForegroundColor Green
 Write-Host "Credentials file : $credentialFile"
 Write-Host "OpenBao init file: $(Join-Path $credentialDir 'openbao-init.json')"
-Write-Host 'Run .\scripts\verify-security.ps1 for a full check.'
+Write-Host 'Run .\scripts\verification\verify-security.ps1 for a full check.'
