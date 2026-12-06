@@ -1,6 +1,6 @@
 # Enterprise Cloud Platform
 
-A local-first cloud platform engineering lab that provisions AWS-compatible infrastructure, runs a containerized API, and deploys the same workload to a local Kubernetes cluster.
+A local-first platform engineering project with two deliberately separate execution profiles: a lightweight LocalStack cloud-service demo and a security-focused Kubernetes platform. The Kubernetes profile is the primary integrated platform and is operated through one root lifecycle entry point.
 
 **Design goals:** zero cloud spend, reproducible setup, infrastructure as code, automated tests, security guardrails, and operational documentation.
 
@@ -8,21 +8,41 @@ A local-first cloud platform engineering lab that provisions AWS-compatible infr
 
 ## Architecture
 
+The repository contains two distinct profiles. They are not the same API deployed twice.
+
+### Primary profile — Kubernetes security platform
+
 ```mermaid
 flowchart TB
-  Dev[Developer workstation] --> Compose[Docker Compose]
-  Dev --> TF[Terraform]
-  Dev --> Kind[kind Kubernetes]
-  TF --> LS[LocalStack]
-  Compose --> API[Platform API]
-  API --> LS
-  Kind --> KAPI[Platform API Pod]
-  KAPI --> KLS[LocalStack Service]
-  API --> S3[(S3-compatible artifacts)]
-  API --> DDB[(DynamoDB-compatible metadata)]
-  API --> SQS[(SQS-compatible events)]
-  GH[GitHub Actions] --> Tests[Tests and static checks]
+  Operator[Operator workstation] --> Start[start.ps1]
+  Start --> Cluster[kind cluster]
+  Cluster --> Calico[Calico CNI and NetworkPolicy]
+  Cluster --> Gateway[NGINX TLS gateway]
+  Gateway --> API[Security-enabled FastAPI]
+  API --> DB[(PostgreSQL)]
+  API --> Redis[(Redis)]
+  API --> Bao[OpenBao KV v2 via AppRole]
+  Stop[stop.ps1] --> Shutdown[Controlled platform shutdown]
+  Shutdown --> Cluster
 ```
+
+The root `start.ps1` orchestrates the complete Kubernetes profile: cluster creation or recovery, Calico, persistent storage, namespaces, PostgreSQL, Redis, OpenBao, NetworkPolicies, API, gateway and smoke tests. Supporting scripts under `scripts/` are implementation components, not separate operator entry points.
+
+### Secondary profile — LocalStack cloud-service demo
+
+```mermaid
+flowchart TB
+  Operator[Operator workstation] --> Compose[Docker Compose]
+  Operator --> TF[Terraform]
+  Compose --> LS[LocalStack]
+  TF --> LS
+  API[Lightweight FastAPI demo] --> LS
+  LS --> S3[(S3-compatible bucket)]
+  LS --> DDB[(DynamoDB-compatible table)]
+  LS --> SQS[(SQS-compatible queue)]
+```
+
+This profile demonstrates Terraform and boto3 integration with selected AWS-compatible APIs. It is independent of the primary Kubernetes security profile.
 
 ## Stack
 
@@ -40,58 +60,59 @@ flowchart TB
 ## Prerequisites
 
 - Docker Desktop or Docker Engine + Compose plugin
-- Terraform >= 1.5
-- Python >= 3.11 for local tests
-- Optional: `kind` and `kubectl` for Kubernetes
+- Docker Desktop running
+- PowerShell 5.1 or later
+- `kind`, `kubectl` and OpenSSL for the primary Kubernetes profile
+- Python and Terraform for the optional LocalStack profile
 
 No AWS account or cloud credentials are required. Terraform uses LocalStack endpoints and dummy credentials.
 
-## Quick start
+## Quick start — primary Kubernetes platform
 
-### Windows PowerShell
+On Windows, from the repository root:
 
 ```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\start.ps1 -Mode LocalStack
+Set-ExecutionPolicy -Scope Process Bypass -Force
+.\start.ps1
 ```
 
-### Linux / macOS
-
-```bash
-make up
-```
-
-These commands start LocalStack, wait for health, apply Terraform resources locally, and start the API.
+No additional command is required to start Kubernetes components individually. The root entry point creates or reuses the configured kind cluster, installs the required cluster networking and storage components, deploys the platform services, configures OpenBao and NetworkPolicies, deploys the API and gateway, and runs the configured smoke tests.
 
 ### Verify
 
-- API: <http://localhost:8000>
-- Interactive API docs: <http://localhost:8000/docs>
-- Liveness: <http://localhost:8000/healthz>
-- Readiness: <http://localhost:8000/readyz>
-- Prometheus metrics: <http://localhost:8000/metrics>
-- LocalStack health: <http://localhost:4566/_localstack/health>
-
-```bash
-curl http://localhost:8000/v1/platform
-curl -X POST http://localhost:8000/v1/artifacts \
-  -H "Content-Type: application/json" \
-  -d '{"key":"demo/hello.txt","content":"hello from the platform"}'
-curl http://localhost:8000/v1/artifacts
-curl -X POST http://localhost:8000/v1/events \
-  -H "Content-Type: application/json" \
-  -d '{"event_type":"deployment.completed","payload":{"environment":"local"}}'
+```powershell
+kubectl get nodes
+kubectl get pods,pvc -n platform
+kubectl get pods,pvc -n secrets
+kubectl get networkpolicies -A
 ```
 
-### Stop
+- Gateway HTTP: <http://localhost:8080>
+- Gateway HTTPS: <https://localhost:8443>
+- API health: <https://localhost:8443/health/ready> (trust the local self-signed certificate)
+- OpenBao: internal cluster service on TCP 8200; not exposed as a public endpoint.
 
-```bash
-make down
-# or
+### Controlled shutdown
+
+```powershell
+.\stop.ps1
+```
+
+This performs an orderly shutdown of platform workloads and stops the kind node containers. It preserves the kind cluster definition and persistent-volume data. It does **not** delete the cluster or its data.
+
+Kubernetes does not provide a native command to pause an entire kind cluster while retaining its state. `kind delete cluster` is destructive; it removes the cluster and its local persistent data. The root shutdown script coordinates workload scale-down and the underlying Docker node-container shutdown.
+
+### Optional LocalStack profile
+
+The lightweight cloud-service demo remains a separate profile:
+
+```powershell
+.\start.ps1 -Mode LocalStack
+# controlled shutdown of that profile
 .\stop.ps1 -Mode LocalStack
 ```
 
-`down` preserves LocalStack data. `make clean` removes containers and named volumes.
+Use `-Mode All` only when you explicitly want both independent profiles running at the same time. The default `start.ps1` and `stop.ps1` commands operate the primary Kubernetes security platform.
 
 ## Tests and quality
 
@@ -142,13 +163,9 @@ Stop Kubernetes workloads without deleting the cluster or persistent volumes:
 .\stop.ps1 -Mode Kubernetes
 ```
 
-The lightweight LocalStack demo and the Calico/OpenBao security cluster are separate execution modes. Start both explicitly with `.\start.ps1 -Mode All`; stop both with `.\stop.ps1 -Mode All`. Both lifecycle entry points default to `Kubernetes`. Use `-Mode LocalStack` for the Compose/Terraform demo, and `-Mode All` only when you intend to operate both environments.
+The Kubernetes security profile and LocalStack demo are separate environments. The Kubernetes profile is the default operator workflow. The LocalStack demo can be started separately with `-Mode LocalStack`; `-Mode All` is an explicit convenience for running both. The Kubernetes profile also deploys a LocalStack instance inside kind for its own application integration; that in-cluster dependency is provisioned by the Kubernetes deployment workflow. The API is exposed through the gateway on ports 8080 (HTTP) and 8443 (HTTPS).
 
-The cluster profile runs its own LocalStack instance and initializes its S3, DynamoDB, and SQS resources with a LocalStack ready hook. The deployment script builds and loads the API image into kind before applying manifests. The API is exposed at http://localhost:8080.
-
-```bash
-kind delete cluster --name enterprise-platform
-```
+Use `kind delete cluster --name enterprise-platform` only for deliberate destructive teardown after backing up required persistent data. It is not the normal shutdown procedure.
 
 ## Observability
 
@@ -183,7 +200,7 @@ start.ps1 / stop.ps1           Central Windows lifecycle entry points\nscripts/ 
 - API inputs are validated; artifact keys reject path traversal.
 - The demo API has no authentication and is intended only for a trusted local environment. Do not expose it publicly.
 - LocalStack state persists in a Docker volume until `make clean`.
-- The optional security-enabled cluster profile in `kubernetes/config/kind-config.yaml` disables kindnet and installs Calico. Use `start.ps1 -Mode Kubernetes` and the live verifier in `security/BASELINE.md`; do not assume NetworkPolicy enforcement on the separate lightweight demo cluster.
+- The primary security-enabled cluster profile disables kindnet and installs Calico. Use the root lifecycle entry points and the live verifier in `security/BASELINE.md`; do not assume NetworkPolicy enforcement on the separate lightweight demo cluster.
 - The cluster uses one control-plane node and two workers; reduce worker count on low-memory machines if needed.
 
 ## Troubleshooting
