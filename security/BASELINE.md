@@ -38,12 +38,12 @@ If the cluster was created with kindnet or with a different cluster profile, Net
 Use the root shutdown entry point:
 
 ```powershell
-.\stop.ps1
+.\shutdown.ps1
 ```
 
 The script scales down platform and secrets workloads, waits for pod termination, and stops the kind node containers through Docker. It preserves the cluster containers and persistent-volume data; it does not delete the cluster. Run `.\start.ps1` again to resume the node containers and reconcile the platform.
 
-Kubernetes does not provide a native command to suspend an entire kind cluster while preserving its local state. `kind delete cluster` removes the cluster and its local data, so it is a destructive teardown operation, not the normal shutdown procedure. The root `stop.ps1` coordinates the required graceful workload scale-down and underlying container shutdown. Lower-level scripts are not intended as manual operator entry points.
+Kubernetes does not provide a native command to suspend an entire kind cluster while preserving its local state. `kind delete cluster` removes the cluster and its local data, so it is a destructive teardown operation, not the normal shutdown procedure. The root `shutdown.ps1` coordinates the required graceful workload scale-down and underlying container shutdown. Lower-level scripts are not intended as manual operator entry points.
 
 ## NetworkPolicy model and enforcement
 
