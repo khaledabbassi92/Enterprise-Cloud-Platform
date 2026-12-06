@@ -26,7 +26,7 @@ kubectl get nodes
 kubectl get pods,pvc -n platform
 kubectl get pods,pvc -n secrets
 kubectl get networkpolicies -A
-.\scripts\verify-security.ps1
+.\scripts\verification\verify-security.ps1
 ```
 
 If the cluster was created with kindnet or with a different cluster profile, NetworkPolicy enforcement cannot be assumed. The safest fix is to create the supported cluster profile. Deleting a cluster deletes its local OpenBao and PostgreSQL data; back up anything important first.
@@ -69,13 +69,13 @@ kubectl describe networkpolicy -n platform
 A policy object existing is **not** proof of enforcement. Calico must be Ready on every node. The live verifier checks the required policy objects, workload readiness, allowed connections, denied connections from an unlabelled platform pod and from the default namespace, and the host gateway endpoints:
 
 ```powershell
-.\scripts\verify-network-policies.ps1
+.\scripts\verification\verify-network-policies.ps1
 ```
 
 The verifier writes sanitized results to `evidence/security/network-policy-tests.md`. The offline model checker is useful for validating selector logic, but does not prove that Calico is enforcing traffic:
 
 ```powershell
-python .\scripts\check-netpol-model.py
+python .\scripts\verification\check-netpol-model.py
 ```
 
 ## OpenBao
@@ -90,7 +90,7 @@ Check status and run the permission smoke test:
 
 ```powershell
 kubectl exec -n secrets openbao-0 -- bao status
-.\scripts\test-openbao.ps1
+.\scripts\verification\test-openbao.ps1
 ```
 
 The smoke test verifies TLS trust, initialized/unsealed state, KV v2 write/read using the local root token, successful AppRole login, read access to the runtime secret, and denied write using the API's restricted token. The temporary test value is deleted and the temporary token is revoked.
@@ -98,7 +98,7 @@ The smoke test verifies TLS trust, initialized/unsealed state, KV v2 write/read 
 If the existing TLS certificate itself is invalid or has been replaced, rotate it deliberately:
 
 ```powershell
-.\scripts\provision-openbao.ps1 -RotateTlsCertificate
+.\scripts\kubernetes\provision-openbao.ps1 -RotateTlsCertificate
 ```
 
 Do not rotate or delete the OpenBao PVC as a TLS troubleshooting step. If the server is already initialized but the recovery file is missing, restore the original recovery file; deleting the PVC destroys the stored secrets.
@@ -107,7 +107,7 @@ Do not rotate or delete the OpenBao PVC as a TLS troubleshooting step. If the se
 
 ## Storage and PostgreSQL
 
-PostgreSQL explicitly requests the `local-path` StorageClass; OpenBao uses the default `local-path` class so an existing StatefulSet claim template remains updateable. `scripts/install-local-path.ps1` installs a pinned local-path provisioner and marks its class as default before those workloads are applied. If a PVC remains Pending, inspect:
+PostgreSQL explicitly requests the `local-path` StorageClass; OpenBao uses the default `local-path` class so an existing StatefulSet claim template remains updateable. `scripts/kubernetes/install-local-path.ps1` installs a pinned local-path provisioner and marks its class as default before those workloads are applied. If a PVC remains Pending, inspect:
 
 ```powershell
 kubectl get storageclass
@@ -144,8 +144,8 @@ kubectl get pods,pvc -n platform
 kubectl get pods,pvc -n secrets
 kubectl get networkpolicies -A
 kubectl exec -n secrets openbao-0 -- bao status
-.\scripts\test-openbao.ps1
-.\scripts\verify-network-policies.ps1
+.\scripts\verification\test-openbao.ps1
+.\scripts\verification\verify-network-policies.ps1
 ```
 
 A successful deployment is not the same as a successful security verification. Only report the controls as verified when the corresponding smoke tests pass and their evidence is retained.
