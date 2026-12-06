@@ -10,12 +10,12 @@ For a new or existing cluster, run the centralized lifecycle entry point:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
-.\start.ps1 -Mode Kubernetes
+.\start.ps1
 ```
 
-The start workflow creates the configured kind cluster when it is absent, reuses it when present, and then applies the security baseline. It does not delete or recreate an existing cluster.
+The root `start.ps1` is the single operator entry point for the complete Kubernetes security platform. With no mode argument, it creates or resumes the configured kind cluster, waits for node readiness, and invokes the full deployment workflow. Operators do not start Kubernetes, Calico, storage, OpenBao, databases, API or gateway separately. Supporting scripts under `scripts/` are internal lifecycle components. An existing cluster is reused; it is not deleted or recreated.
 
-The Kubernetes start workflow invokes the existing deployment scripts. It installs the pinned local-path provisioner and Calico CNI, applies namespaces and the API ServiceAccount, creates or reuses local application credentials, deploys PostgreSQL and Redis, provisions OpenBao, applies NetworkPolicies, builds/loads the API image, deploys the API and TLS gateway, and runs OpenBao and network enforcement smoke tests.
+The Kubernetes start workflow installs the pinned local-path provisioner and Calico CNI, applies namespaces and the API ServiceAccount, creates or reuses local application credentials, deploys PostgreSQL and Redis, provisions and unseals OpenBao, applies NetworkPolicies, builds and loads the API image, deploys the API and TLS gateway, and runs OpenBao and network-enforcement smoke tests.
 
 The credentials file is stored outside the repository at `%USERPROFILE%\.enterprise-platform\platform-credentials.json`. OpenBao's initialization/recovery material is stored separately at `%USERPROFILE%\.enterprise-platform\openbao-init.json`. Protect both files; never commit or share them. The bootstrap administrator password is generated on first deployment and can be recovered from the local credentials file.
 
@@ -30,6 +30,20 @@ kubectl get networkpolicies -A
 ```
 
 If the cluster was created with kindnet or with a different cluster profile, NetworkPolicy enforcement cannot be assumed. The safest fix is to create the supported cluster profile. Deleting a cluster deletes its local OpenBao and PostgreSQL data; back up anything important first.
+
+
+
+## Controlled shutdown and restart
+
+Use the root shutdown entry point:
+
+```powershell
+.\stop.ps1
+```
+
+The script scales down platform and secrets workloads, waits for pod termination, and stops the kind node containers through Docker. It preserves the cluster containers and persistent-volume data; it does not delete the cluster. Run `.\start.ps1` again to resume the node containers and reconcile the platform.
+
+Kubernetes does not provide a native command to suspend an entire kind cluster while preserving its local state. `kind delete cluster` removes the cluster and its local data, so it is a destructive teardown operation, not the normal shutdown procedure. The root `stop.ps1` coordinates the required graceful workload scale-down and underlying container shutdown. Lower-level scripts are not intended as manual operator entry points.
 
 ## NetworkPolicy model and enforcement
 
@@ -66,7 +80,7 @@ python .\scripts\check-netpol-model.py
 
 ## OpenBao
 
-OpenBao runs as a single-replica StatefulSet with file storage on a persistent PVC provisioned by the default `local-path` StorageClass and HTTPS on port 8200. It is **not HA** and does not have auto-unseal. It must be manually unsealed after a pod restart using the recovery material created at initialization.
+OpenBao runs as a single-replica StatefulSet with file storage on a persistent PVC provisioned by the default `local-path` StorageClass and HTTPS on port 8200. It is **not HA** and does not have auto-unseal. Initialization uses five Shamir key shares with a threshold of three. The recovery material is stored outside the repository under `%USERPROFILE%\\.enterprise-platform\\openbao-init.json`; the lifecycle provisioning script uses that material to unseal OpenBao during startup. Protect the recovery file because it contains unseal keys and the initial root token.
 
 The OpenBao pod sets both `BAO_ADDR=https://127.0.0.1:8200` and `BAO_CACERT=/openbao/tls/tls.crt`. The second setting is essential: without it, the in-pod CLI rejects the self-signed server certificate with `x509: certificate signed by unknown authority`. The provisioner creates a certificate with SANs for loopback and the OpenBao service DNS names, installs it as `openbao-tls`, initializes OpenBao only once, unseals it, enables KV v2 at `secret/`, and writes the read-only `platform-api` policy. It copies the staged API runtime configuration into `secret/platform/runtime`, enables AppRole authentication, creates the `platform-api` role, and stores its role ID/secret ID in the Kubernetes Secret `platform-api-openbao-auth`. The temporary `platform-api-secrets` staging Secret is deleted after seeding.
 
@@ -112,7 +126,7 @@ Do not delete a bound PVC to force a rollout; it contains database or secrets da
 - PostgreSQL and Redis accept inbound traffic only from the API under the supplied NetworkPolicies.
 - OpenBao accepts inbound traffic only from the API under the supplied NetworkPolicies.
 - OpenBao and gateway certificates are self-signed for local development. Clients must trust them explicitly. Do not use them for production.
-- OpenBao uses a single Shamir share/threshold of one in this local setup. This is convenient for a lab, not a recommended production recovery design.
+- OpenBao uses five Shamir key shares with a threshold of three in this local setup. This is a local recovery configuration, not a substitute for a production key-custody and recovery process.
 - PostgreSQL's initialization credentials and the API's AppRole bootstrap credential are Kubernetes Secrets. Kubernetes Secret data is base64-encoded and is not automatically encrypted at rest by this repository. Configure encryption at rest and a managed workload identity/secrets design for production.
 - NetworkPolicies restrict traffic but do not encrypt service-to-service traffic. Production requires TLS/mTLS and a certificate lifecycle.
 - This local stack is not a production availability, disaster recovery, compliance, or penetration-test claim.
