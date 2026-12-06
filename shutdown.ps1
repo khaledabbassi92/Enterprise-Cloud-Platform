@@ -70,7 +70,7 @@ function Stop-KubernetesPlatform {
         }
     }
 
-    Write-Host "Kubernetes cluster '$Name' stopped. Node containers and PVC data were preserved." -ForegroundColor Green
+    Write-Host "Kubernetes cluster '$Name' is shut down. Node containers and PVC data were preserved." -ForegroundColor Green
 }
 
 function Stop-LocalStackPlatform {
