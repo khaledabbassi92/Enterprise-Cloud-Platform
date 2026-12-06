@@ -40,11 +40,11 @@ jobs:
         run: |
           $files = @(
             "start.ps1",
-            "stop.ps1",
-            "bootstrap.ps1",
-            "scripts/start-kubernetes.ps1",
-            "scripts/start.ps1",
-            "scripts/stop.ps1"
+            "shutdown.ps1",
+            "scripts/kubernetes/start.ps1",
+            "scripts/kubernetes/apply-security-baseline.ps1",
+            "scripts/localstack/start.ps1",
+            "scripts/localstack/shutdown.ps1"
           )
 
           $parseFailures = @()

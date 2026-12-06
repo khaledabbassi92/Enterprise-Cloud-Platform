@@ -1,8 +1,8 @@
-.PHONY: up down clean test integration lint validate terraform-init terraform-apply security deploy-kind
+.PHONY: up down clean test integration lint validate terraform-init terraform-apply security
 
 up:
 	docker compose up -d localstack
-	python scripts/wait_for_localstack.py
+	python scripts/localstack/wait_for_localstack.py
 	terraform -chdir=infrastructure/terraform init
 	terraform -chdir=infrastructure/terraform apply -auto-approve
 	docker compose up -d --build api
@@ -34,6 +34,3 @@ validate: test lint
 
 security:
 	checkov -d . --quiet
-
-deploy-kind:
-	bash scripts/deploy-kind.sh

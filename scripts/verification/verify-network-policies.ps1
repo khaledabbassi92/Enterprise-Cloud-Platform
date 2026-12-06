@@ -11,7 +11,7 @@
 
 [CmdletBinding()]
 param(
-    [string]$EvidenceDir = (Join-Path $PSScriptRoot "..\evidence\security"),
+    [string]$EvidenceDir = (Join-Path $PSScriptRoot "..\..\evidence\security"),
     [string]$ProbeImage = "nicolaka/netshoot:latest",
     [int]$WaitSeconds = 120
 )

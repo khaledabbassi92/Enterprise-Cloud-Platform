@@ -76,7 +76,7 @@ try {
     }
 
     if ($Mode -in @('LocalStack', 'All')) {
-        Invoke-PlatformScript -Path (Join-Path $Root 'scripts/start.ps1')
+        Invoke-PlatformScript -Path (Join-Path $Root 'scripts/localstack/start.ps1')
     }
 
     if ($Mode -in @('Kubernetes', 'All')) {
@@ -84,7 +84,7 @@ try {
         if ($SkipBuild) { $arguments.SkipBuild = $true }
         if ($SkipNetworkTests) { $arguments.SkipNetworkTests = $true }
 
-        Invoke-PlatformScript -Path (Join-Path $Root 'scripts/start-kubernetes.ps1') -Arguments $arguments
+        Invoke-PlatformScript -Path (Join-Path $Root 'scripts/kubernetes/start.ps1') -Arguments $arguments
     }
 
     Write-Host "`nEnterprise Cloud Platform startup completed successfully." -ForegroundColor Green

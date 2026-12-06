@@ -7,7 +7,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path $PSScriptRoot -Parent
+$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $root
 
 function New-RandomSecret {
@@ -142,11 +142,11 @@ if ($context -ne "kind-$ClusterName") {
 
 Write-Host '[1/9] Installing Calico and persistent local storage...' -ForegroundColor Cyan
 
-Invoke-ScriptChecked '.\scripts\install-calico.ps1' @{
+Invoke-ScriptChecked '.\scripts\kubernetes\install-calico.ps1' @{
     ClusterName = $ClusterName
 }
 
-Invoke-ScriptChecked '.\scripts\install-local-path.ps1'
+Invoke-ScriptChecked '.\scripts\kubernetes\install-local-path.ps1'
 
 # --------------------------------------------------
 # 2. Namespaces and service account
@@ -332,7 +332,7 @@ Invoke-KubectlChecked rollout status deployment/redis `
 
 Write-Host '[5/9] Provisioning OpenBao...' -ForegroundColor Cyan
 
-Invoke-ScriptChecked '.\scripts\provision-openbao.ps1'
+Invoke-ScriptChecked '.\scripts\kubernetes\provision-openbao.ps1'
 
 # --------------------------------------------------
 # 6. NetworkPolicies
@@ -390,10 +390,10 @@ Invoke-KubectlChecked rollout status deployment/platform-gateway `
 
 Write-Host '[9/9] Running smoke tests...' -ForegroundColor Cyan
 
-Invoke-ScriptChecked '.\scripts\test-openbao.ps1'
+Invoke-ScriptChecked '.\scripts\verification\test-openbao.ps1'
 
 if (-not $SkipNetworkTests) {
-    Invoke-ScriptChecked '.\scripts\verify-network-policies.ps1'
+    Invoke-ScriptChecked '.\scripts\verification\verify-network-policies.ps1'
 }
 
 Write-Host ''

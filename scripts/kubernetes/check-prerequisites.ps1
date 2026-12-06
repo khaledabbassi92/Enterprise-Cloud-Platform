@@ -49,7 +49,7 @@ if ($LASTEXITCODE -ne 0) {
 Docker is installed but its daemon is unavailable.
 
 Start Docker Desktop, wait until its engine is running, then execute:
-    .\bootstrap.ps1
+    .\start.ps1
 "@
 }
 
@@ -89,7 +89,7 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "  [OK] $opensslVersion" -ForegroundColor Green
 
 # Repository configuration
-$root = Split-Path $PSScriptRoot -Parent
+$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $kindConfig = Join-Path $root 'kubernetes\config\kind-config.yaml'
 
 if (-not (Test-Path $kindConfig)) {

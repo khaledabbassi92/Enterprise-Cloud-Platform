@@ -9,11 +9,13 @@ class ProjectLayoutTests(unittest.TestCase):
         required = [
             "infrastructure/docker/compose.yaml",
             "infrastructure/terraform/main.tf",
-            "infrastructure/terraform/provider.tf",
-            "automation/scripts/start.ps1",
-            "automation/scripts/stop.ps1",
-            "automation/scripts/wait-for-localstack.ps1",
-            "automation/scripts/validate-foundation.ps1",
+            "infrastructure/terraform/providers.tf",
+            "start.ps1",
+            "shutdown.ps1",
+            "scripts/kubernetes/start.ps1",
+            "scripts/localstack/start.ps1",
+            "scripts/localstack/shutdown.ps1",
+            "scripts/localstack/validate-foundation.ps1",
             ".github/workflows/ci.yml",
         ]
         for relative in required:

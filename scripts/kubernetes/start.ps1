@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 
-$Root = Split-Path $PSScriptRoot -Parent
+$Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $Root
 
 $CredentialDir = Join-Path $env:USERPROFILE ".enterprise-platform"
@@ -57,7 +57,7 @@ try {
     # 1. Check prerequisites.
     Invoke-DeploymentStep `
         -Name "Checking prerequisites" `
-        -ScriptPath (Join-Path $Root "scripts/check-prerequisites.ps1")
+        -ScriptPath (Join-Path $Root "scripts/kubernetes/check-prerequisites.ps1")
 
     # Resume existing kind node containers when the platform was stopped.
     $ExistingNodes = @(& docker ps -a --filter "label=io.x-k8s.kind.cluster=$ClusterName" --format "{{.Names}}" 2>$null)
@@ -93,7 +93,7 @@ try {
     # 2. Create or reuse Kubernetes cluster.
     Write-Step "Creating or reusing Kubernetes cluster"
 
-    $CreateClusterScript = Join-Path $Root "scripts/create-cluster.ps1"
+    $CreateClusterScript = Join-Path $Root "scripts/kubernetes/create-cluster.ps1"
 
     if (-not (Test-Path $CreateClusterScript)) {
         throw "Required script not found: $CreateClusterScript"
@@ -113,7 +113,7 @@ try {
     }
 
     # 3. Apply security baseline.
-    $BaselineScript = Join-Path $Root "scripts/apply-security-baseline.ps1"
+    $BaselineScript = Join-Path $Root "scripts/kubernetes/apply-security-baseline.ps1"
 
     $BaselineArguments = @{
         ClusterName = $ClusterName

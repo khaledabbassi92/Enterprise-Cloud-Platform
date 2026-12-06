@@ -74,7 +74,7 @@ function Stop-KubernetesPlatform {
 }
 
 function Stop-LocalStackPlatform {
-    $scriptPath = Join-Path $Root 'scripts/stop.ps1'
+    $scriptPath = Join-Path $Root 'scripts/localstack/shutdown.ps1'
     if (-not (Test-Path -LiteralPath $scriptPath -PathType Leaf)) {
         throw "LocalStack shutdown component not found: $scriptPath"
     }

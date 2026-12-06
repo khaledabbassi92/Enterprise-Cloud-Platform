@@ -171,7 +171,7 @@ kubernetes/config/             kind cluster configuration
 kubernetes/namespaces/         Namespace, quotas and limits
 kubernetes/networking/         Network policies
 monitoring/                    Prometheus configuration
-start.ps1 / shutdown.ps1           Central Windows lifecycle entry points\nscripts/                       Internal deployment, validation and LocalStack helpers\nautomation/scripts/             LocalStack foundation helpers
+start.ps1 / shutdown.ps1      Central Windows lifecycle entry points\nscripts/kubernetes/            Kubernetes deployment and provisioning components\nscripts/localstack/            LocalStack lifecycle and foundation helpers\nscripts/verification/          Security, health and policy verification
 .github/workflows/             Continuous integration
 ```
 
