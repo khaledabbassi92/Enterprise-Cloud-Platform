@@ -59,11 +59,10 @@ This profile demonstrates Terraform and boto3 integration with selected AWS-comp
 
 ## Prerequisites
 
-- Docker Desktop or Docker Engine + Compose plugin
-- Docker Desktop running
+- Docker Desktop running (Docker Engine)
 - PowerShell 5.1 or later
 - `kind`, `kubectl` and OpenSSL for the primary Kubernetes profile
-- Python and Terraform for the optional LocalStack profile
+- Docker Compose v2, Python and Terraform for the optional LocalStack profile
 
 No AWS account or cloud credentials are required. Terraform uses LocalStack endpoints and dummy credentials.
 
@@ -148,24 +147,6 @@ terraform -chdir=infrastructure/terraform apply
 ```
 
 Terraform state is local and ignored by Git. **Do not point this configuration at real AWS without removing LocalStack endpoint overrides, dummy credentials, and reviewing security and cost implications.**
-
-## Kubernetes security platform
-
-Windows PowerShell (creates or reuses the kind cluster, applies the security baseline, and runs smoke tests):
-
-```powershell
-.\start.ps1 -Mode Kubernetes
-```
-
-Stop Kubernetes workloads without deleting the cluster or persistent volumes:
-
-```powershell
-.\stop.ps1 -Mode Kubernetes
-```
-
-The Kubernetes security profile and LocalStack demo are separate environments. The Kubernetes profile is the default operator workflow. The LocalStack demo can be started separately with `-Mode LocalStack`; `-Mode All` is an explicit convenience for running both. The Kubernetes profile also deploys a LocalStack instance inside kind for its own application integration; that in-cluster dependency is provisioned by the Kubernetes deployment workflow. The API is exposed through the gateway on ports 8080 (HTTP) and 8443 (HTTPS).
-
-Use `kind delete cluster --name enterprise-platform` only for deliberate destructive teardown after backing up required persistent data. It is not the normal shutdown procedure.
 
 ## Observability
 
