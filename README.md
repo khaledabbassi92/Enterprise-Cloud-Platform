@@ -1,208 +1,209 @@
 # Enterprise Cloud Platform
 
-A local-first platform engineering project with two deliberately separate execution profiles: a lightweight LocalStack cloud-service demo and a security-focused Kubernetes platform. The Kubernetes profile is the primary integrated platform and is operated through one root lifecycle entry point.
+A local Kubernetes platform focused on infrastructure security, secrets management, and controlled service communication. The primary deployment combines **kind, Calico, OpenBao, PostgreSQL, Redis, FastAPI, and an NGINX TLS gateway**, with a centralized PowerShell workflow for deployment and verification.
 
-**Design goals:** zero cloud spend, reproducible setup, infrastructure as code, automated tests, security guardrails, and operational documentation.
+The project is designed to run locally without an AWS account or cloud infrastructure costs. It is a development and learning environment, not a production-ready or compliance-certified platform.
 
-> This is a learning and portfolio platform. LocalStack emulates selected AWS APIs; it is not a substitute for validating behavior, IAM, networking, availability, or costs in a real AWS account.
+## Platform architecture
 
-## Architecture
-
-The repository contains two distinct profiles. They are not the same API deployed twice.
-
-### Primary profile — Kubernetes security platform
+The main profile is the Kubernetes security platform:
 
 ```mermaid
 flowchart TB
-  Operator[Operator workstation] --> Start[start.ps1]
-  Start --> Cluster[kind cluster]
-  Cluster --> Calico[Calico CNI and NetworkPolicy]
-  Cluster --> Gateway[NGINX TLS gateway]
-  Gateway --> API[Security-enabled FastAPI]
-  API --> DB[(PostgreSQL)]
-  API --> Redis[(Redis)]
-  API --> Bao[OpenBao KV v2 via AppRole]
-  Shutdown[shutdown.ps1] --> Shutdown[Controlled platform shutdown]
-  Shutdown --> Cluster
+    Operator[Operator workstation] --> Start[PowerShell start.ps1]
+    Start --> Kind[kind cluster]
+    Kind --> Calico[Calico CNI]
+    Kind --> Storage[local-path persistent storage]
+    Gateway[NGINX TLS gateway] --> API[FastAPI platform API]
+    API --> DB[(PostgreSQL)]
+    API --> Redis[(Redis)]
+    API --> Bao[OpenBao secrets]
+    Calico -. NetworkPolicies .-> Gateway
+    Calico -. NetworkPolicies .-> API
+    Calico -. NetworkPolicies .-> DB
+    Calico -. NetworkPolicies .-> Redis
+    Calico -. NetworkPolicies .-> Bao
 ```
 
-The root `start.ps1` orchestrates the complete Kubernetes profile: cluster creation or recovery, Calico, persistent storage, namespaces, PostgreSQL, Redis, OpenBao, NetworkPolicies, API, gateway and smoke tests. Supporting scripts under `scripts/` are implementation components, not separate operator entry points.
+### Main components
 
-### Secondary profile — LocalStack cloud-service demo
-
-```mermaid
-flowchart TB
-  Operator[Operator workstation] --> Compose[Docker Compose]
-  Operator --> TF[Terraform]
-  Compose --> LS[LocalStack]
-  TF --> LS
-  API[Lightweight FastAPI demo] --> LS
-  LS --> S3[(S3-compatible bucket)]
-  LS --> DDB[(DynamoDB-compatible table)]
-  LS --> SQS[(SQS-compatible queue)]
-```
-
-This profile demonstrates Terraform and boto3 integration with selected AWS-compatible APIs. It is independent of the primary Kubernetes security profile.
-
-## Stack
-
-| Layer | Implementation |
+| Component | Responsibility |
 |---|---|
-| API | Python 3.12, FastAPI, boto3 |
-| Local cloud services | LocalStack: S3, DynamoDB, SQS |
-| Infrastructure as Code | Terraform AWS provider |
-| Containers | Docker and Compose |
-| Orchestration | kind and Kubernetes |
-| Observability | Prometheus metrics endpoint; optional Prometheus/Grafana profile |
-| Quality | pytest, Ruff, Terraform validation, Checkov, Trivy |
-| CI | GitHub Actions |
+| kind | Runs the local multi-node Kubernetes cluster |
+| Calico | Provides the CNI and enforces Kubernetes NetworkPolicies |
+| local-path provisioner | Provides persistent volumes for local workloads |
+| NGINX gateway | Exposes the API through HTTP-to-HTTPS redirection and TLS |
+| FastAPI | Provides the platform API, authentication, role-based access control, and audit-related functionality |
+| PostgreSQL | Stores application data and user records |
+| Redis | Provides application caching |
+| OpenBao | Stores runtime application configuration and secrets; the API retrieves them through AppRole |
+| PowerShell | Coordinates prerequisites, cluster lifecycle, deployment, and verification |
 
-## Prerequisites
+The platform uses namespace isolation for the **platform** and **secrets** workloads. NetworkPolicies apply default-deny rules and explicitly allow the communication paths required by the gateway, API, database, cache, DNS, and OpenBao.
 
-- Docker Desktop running (Docker Engine)
-- PowerShell 5.1 or later
-- `kind`, `kubectl` and OpenSSL for the primary Kubernetes profile
-- Docker Compose v2, Python and Terraform for the optional LocalStack profile
+## Security controls
 
-No AWS account or cloud credentials are required. Terraform uses LocalStack endpoints and dummy credentials.
+- Calico-backed ingress and egress NetworkPolicies.
+- OpenBao KV v2 for runtime secret storage.
+- AppRole authentication for API access to OpenBao.
+- A restricted OpenBao policy for the platform API.
+- TLS between the local client and NGINX gateway, and verified TLS for the API's OpenBao connection.
+- Non-root containers, dropped Linux capabilities, read-only root filesystems where configured, and RuntimeDefault seccomp profiles.
+- Disabled automatic ServiceAccount token mounting for the platform API.
+- Automated smoke tests for OpenBao access and network-policy enforcement.
 
-## Quick start — primary Kubernetes platform
+**Scope:** this is a local security baseline. It does not claim high availability, production-grade key custody, encrypted service-to-service traffic, Kubernetes Secret encryption at rest, or production compliance. OpenBao runs as a single replica with local persistent storage and Shamir initialization; its recovery material must be protected outside the repository.
 
-On Windows, from the repository root:
+## Getting started
+
+### Prerequisites
+
+The primary deployment workflow is designed for Windows with PowerShell 5.1 or later.
+
+Install and make available in PATH:
+
+- Docker Desktop with the Docker Engine running
+- PowerShell 5.1+
+- kind
+- kubectl
+- OpenSSL
+
+The scripts validate these prerequisites before deploying. Git for Windows includes OpenSSL.
+
+### Deploy the Kubernetes platform
+
+From the repository root in PowerShell:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
-.\start.ps1
+.\\start.ps1
 ```
 
-No additional command is required to start Kubernetes components individually. The root entry point creates or reuses the configured kind cluster, installs the required cluster networking and storage components, deploys the platform services, configures OpenBao and NetworkPolicies, deploys the API and gateway, and runs the configured smoke tests.
+The default mode is **Kubernetes**. The root start script delegates to the Kubernetes lifecycle workflow, which creates or reuses the kind cluster, installs Calico and local persistent storage, deploys PostgreSQL and Redis, provisions OpenBao, applies NetworkPolicies, builds and deploys the API, configures the TLS gateway, and runs the configured smoke tests.
 
-### Verify
+To skip the API image build or the network-policy smoke tests:
+
+```powershell
+.\\start.ps1 -SkipBuild
+.\\start.ps1 -SkipNetworkTests
+```
+
+Do not use **-SkipNetworkTests** when you need to demonstrate or record a completed network-enforcement verification.
+
+### Inspect the deployment
 
 ```powershell
 kubectl get nodes
 kubectl get pods,pvc -n platform
 kubectl get pods,pvc -n secrets
 kubectl get networkpolicies -A
+kubectl exec -n secrets openbao-0 -- bao status
+.\\scripts\\verification\\verify-security.ps1
 ```
 
-- Gateway HTTP: <http://localhost:8080>
-- Gateway HTTPS: <https://localhost:8443>
-- API health: <https://localhost:8443/health/ready> (trust the local self-signed certificate)
-- OpenBao: internal cluster service on TCP 8200; not exposed as a public endpoint.
+The gateway is exposed through the kind node ports configured by the manifests:
 
-### Controlled shutdown
+- HTTP: **http://localhost:8080** (redirects to HTTPS)
+- HTTPS: **https://localhost:8443**
+- API readiness endpoint: **https://localhost:8443/health/ready**
+
+The gateway and OpenBao use locally generated certificates. A browser or client may require the local certificate to be explicitly trusted.
+
+### Shut down and resume
+
+Use the root lifecycle script:
 
 ```powershell
-.\shutdown.ps1
+.\\shutdown.ps1
 ```
 
-This performs an orderly shutdown of platform workloads and stops the kind node containers. It preserves the kind cluster definition and persistent-volume data. It does **not** delete the cluster or its data.
+The controlled shutdown scales down platform workloads and stops the kind node containers while preserving the cluster and persistent-volume data. Run **.\\start.ps1** to resume the environment.
 
-Kubernetes does not provide a native command to pause an entire kind cluster while retaining its state. `kind delete cluster` is destructive; it removes the cluster and its local persistent data. The root shutdown script coordinates workload scale-down and the underlying Docker node-container shutdown.
+**Destructive operation:** deleting the kind cluster removes its local persistent data, including PostgreSQL and OpenBao data. Back up anything needed before deleting it.
 
-### Optional LocalStack profile
+## Verification
 
-The lightweight cloud-service demo remains a separate profile:
+The deployment workflow runs OpenBao and network-policy smoke tests unless the relevant skip option is supplied.
+
+Run the full verification script from the repository root:
 
 ```powershell
-.\start.ps1 -Mode LocalStack
-# controlled shutdown of that profile
-.\shutdown.ps1 -Mode LocalStack
+.\\scripts\\verification\\verify-security.ps1
 ```
 
-Use `-Mode All` only when you explicitly want both independent profiles running at the same time. The default `start.ps1` and `shutdown.ps1` commands operate the primary Kubernetes security platform.
-
-## Tests and quality
-
-```bash
-make test
-make lint
-make validate
-make integration  # requires make up first
-make security  # requires Checkov
-```
-
-Run tests without Docker:
-
-```bash
-python -m venv .venv
-# Windows: .venv\Scripts\Activate.ps1
-# Linux/macOS: source .venv/bin/activate
-pip install -r requirements-dev.txt
-pytest -q
-ruff check .
-```
-
-The default test suite uses a fake cloud adapter and does not require LocalStack, Docker, Terraform, or AWS credentials. An optional real-service integration test is enabled with `RUN_LOCALSTACK_TESTS=1` after the platform has started and Terraform has provisioned resources.
-
-## Terraform
-
-```bash
-terraform -chdir=infrastructure/terraform init
-terraform -chdir=infrastructure/terraform fmt -check -recursive
-terraform -chdir=infrastructure/terraform validate
-terraform -chdir=infrastructure/terraform plan
-terraform -chdir=infrastructure/terraform apply
-```
-
-Terraform state is local and ignored by Git. **Do not point this configuration at real AWS without removing LocalStack endpoint overrides, dummy credentials, and reviewing security and cost implications.**
-
-## Observability
-
-The API exposes Prometheus metrics at `/metrics`. Prometheus is preconfigured to scrape the API, and Grafana provisions a Prometheus data source plus a starter dashboard. Start optional Prometheus and Grafana:
-
-```bash
-docker compose --profile observability up -d
-```
-
-- Prometheus: <http://localhost:9090>
-- Grafana: <http://localhost:3000> (demo credentials `admin` / `admin`; change immediately if exposing beyond localhost)
-
-## Layout
+The network-policy verifier checks required policy objects, workload readiness, DNS, expected allowed connections, and expected denied connections. Its sanitized results are written to:
 
 ```text
-app/                         FastAPI application and AWS service adapter
-tests/                       Unit and API tests
-infrastructure/terraform/    LocalStack-backed S3, DynamoDB and SQS
-kubernetes/app/               API Deployment and Service
-kubernetes/local/             LocalStack deployment for kind
-kubernetes/config/             kind cluster configuration
-kubernetes/namespaces/         Namespace, quotas and limits
-kubernetes/networking/         Network policies
-monitoring/                    Prometheus configuration
-start.ps1 / shutdown.ps1      Central Windows lifecycle entry points
-scripts/kubernetes/            Kubernetes deployment and provisioning components
-scripts/localstack/            LocalStack lifecycle and foundation helpers
-scripts/verification/          Security, health and policy verification
-.github/workflows/             Continuous integration
+evidence/security/network-policy-tests.md
 ```
 
-## Operational notes
+The OpenBao smoke test checks service status, TLS trust, KV access, AppRole authentication, and the API policy's read-only permissions.
 
-- `/healthz` is process liveness; `/readyz` checks S3, DynamoDB and SQS dependencies.
-- API inputs are validated; artifact keys reject path traversal.
-- The demo API has no authentication and is intended only for a trusted local environment. Do not expose it publicly.
-- LocalStack state persists in a Docker volume until `make clean`.
-- The primary security-enabled cluster profile disables kindnet and installs Calico. Use the root lifecycle entry points and the live verifier in `security/BASELINE.md`; do not assume NetworkPolicy enforcement on the separate lightweight demo cluster.
-- The cluster uses one control-plane node and two workers; reduce worker count on low-memory machines if needed.
+A configured test is evidence of the intended control only when the corresponding test completes successfully. Review the verifier output and evidence rather than treating the presence of a Kubernetes policy object as proof of enforcement.
 
-## Troubleshooting
+## Local credentials and recovery files
 
-| Symptom | Action |
-|---|---|
-| Docker unavailable | Start Docker Desktop / Docker Engine |
-| LocalStack unhealthy | `docker compose logs localstack` |
-| Terraform cannot connect | Confirm LocalStack is healthy on port 4566 |
-| API reports missing resources | Run Terraform apply in `infrastructure/terraform` |
-| kind API cannot reach LocalStack | Check the LocalStack deployment in `development` |
-| Port already allocated | Change published ports in `docker-compose.yml` |
+The deployment generates local credentials and OpenBao initialization material outside the repository:
+
+```text
+%USERPROFILE%\\.enterprise-platform\\platform-credentials.json
+%USERPROFILE%\\.enterprise-platform\\openbao-init.json
+```
+
+These files contain sensitive credentials and recovery information. **Never commit them, include them in a project archive, or send them by email.** Keep secure backups of the OpenBao recovery material. Loss of the recovery material can prevent recovery of the initialized OpenBao instance.
+
+## Optional LocalStack profile
+
+The repository also contains a separate LocalStack demonstration for selected AWS-compatible services. It is independent of the primary Kubernetes security platform and is not required to deploy the main profile.
+
+Start it with:
+
+```powershell
+.\\start.ps1 -Mode LocalStack
+```
+
+Stop it with:
+
+```powershell
+.\\shutdown.ps1 -Mode LocalStack
+```
+
+This profile uses Docker Compose, Terraform, and LocalStack to demonstrate selected S3, DynamoDB, and SQS workflows. It uses local emulation and dummy credentials; it does not deploy resources to AWS.
+
+## Repository structure
+
+```text
+platform/
+  api/                  FastAPI application, tests, and Kubernetes deployment
+  gateway/              NGINX gateway and TLS configuration
+  postgresql/           PostgreSQL workload manifests
+  redis/                Redis workload manifests
+kubernetes/
+  config/               kind cluster configuration
+security/
+  namespaces.yaml       Platform and secrets namespaces
+  networkpolicies.yaml  Canonical network isolation policies
+  openbao/              OpenBao workload configuration
+  rbac/                 API ServiceAccount configuration
+  policies/             OpenBao access policy
+scripts/
+  kubernetes/            Kubernetes provisioning components
+  localstack/            Optional LocalStack lifecycle components
+  verification/          Security and health verification scripts
+evidence/
+  security/              Network-policy verification evidence
+  reports/               Generated report evidence
+start.ps1                Root deployment entry point
+shutdown.ps1             Root controlled-shutdown entry point
+```
+
+## Further documentation
+
+- [Kubernetes security baseline](security/BASELINE.md)
+- [Architecture overview](docs/architecture.md)
+- [Testing guide](docs/testing.md)
+- [Verification evidence](evidence/security/README.md)
 
 ## License
 
 MIT. See [LICENSE](LICENSE).
-
-
-## Security baseline
-
-See [Security baseline](security/BASELINE.md) for the supported Calico-enabled kind deployment, PostgreSQL persistent storage, OpenBao TLS/KV provisioning, least-privilege NetworkPolicies, live enforcement tests, and known integration boundaries.
