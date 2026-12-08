@@ -28,7 +28,7 @@ function Invoke-Bao {
     return $output
 }
 
-$keyFile = Join-Path (Join-Path $env:USERPROFILE '.enterprise-platform') 'openbao-init.json'
+$keyFile = Join-Path (Join-Path $HOME '.enterprise-platform') 'openbao-init.json'
 if (-not (Test-Path $keyFile)) { throw "OpenBao recovery file not found: $keyFile" }
 $recovery = Get-Content $keyFile -Raw | ConvertFrom-Json
 $rootToken = [string]$recovery.root_token
