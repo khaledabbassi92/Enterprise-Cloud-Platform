@@ -44,7 +44,7 @@ if [[ "$SKIP_BUILD" == "1" ]]; then
 fi
 
 log "Provisioning Enterprise Cloud Platform on cluster: $CLUSTER_NAME"
-pwsh -NoLogo -NoProfile -File "$ROOT_DIR/start-linux.ps1" "${ARGS[@]}"
+pwsh -NoLogo -NoProfile -File "$ROOT_DIR/start-windows.ps1" "${ARGS[@]}"
 
 log "Verifying Calico and storage provisioner"
 kubectl --context "$CONTEXT" rollout status daemonset/calico-node -n kube-system --timeout=300s
@@ -55,13 +55,20 @@ log "Verifying persistent volume claims"
 kubectl --context "$CONTEXT" wait --for=jsonpath='{.status.phase}'=Bound pvc/postgres-data-postgres-0 -n platform --timeout=180s
 kubectl --context "$CONTEXT" wait --for=jsonpath='{.status.phase}'=Bound pvc/data-openbao-0 -n secrets --timeout=180s
 
-log "Running live NetworkPolicy enforcement tests"
-pwsh -NoLogo -NoProfile -File "$ROOT_DIR/scripts/verification/verify-network-policies.ps1"
+if [[ "${SKIP_NETWORK_TESTS:-0}" != "1" ]]; then
+    log "Running live NetworkPolicy enforcement tests"
+    pwsh -NoLogo -NoProfile -File "$ROOT_DIR/scripts/verification/verify-network-policies.ps1"
+else
+    log "NetworkPolicy tests explicitly skipped by SKIP_NETWORK_TESTS=1"
+fi
 
-log "Checking HTTPS gateway readiness"
-curl --insecure --fail --silent --show-error \
-    --retry 20 --retry-connrefused --retry-delay 2 --max-time 10 \
-    "https://localhost:8443/health/ready"
+log "Checking API liveness and readiness through the HTTPS gateway"
+for endpoint in health/live health/ready; do
+    curl --insecure --fail --silent --show-error \
+        --retry 20 --retry-connrefused --retry-delay 2 --max-time 10 \
+        "https://localhost:8443/$endpoint"
+    printf '\\n'
+done
 
 log "Verifying final Kubernetes state"
 kubectl --context "$CONTEXT" wait --for=condition=Ready nodes --all --timeout=180s
