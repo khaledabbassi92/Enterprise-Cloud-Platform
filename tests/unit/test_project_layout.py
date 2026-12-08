@@ -10,9 +10,9 @@ class ProjectLayoutTests(unittest.TestCase):
             "infrastructure/docker/compose.yaml",
             "infrastructure/terraform/main.tf",
             "infrastructure/terraform/providers.tf",
-            "start-linux.ps1",
+            "start-linux.sh",
             "start-windows.ps1",
-            "shutdown-linux.ps1",
+            "shutdown-linux.sh",
             "shutdown-windows.ps1",
             "scripts/kubernetes/start.ps1",
             "scripts/kubernetes/apply-security-baseline.ps1",
@@ -25,12 +25,16 @@ class ProjectLayoutTests(unittest.TestCase):
             with self.subTest(path=relative):
                 self.assertTrue((ROOT / relative).is_file(), relative)
 
-    def test_linux_lifecycle_entrypoints_are_powershell(self):
-        for relative in ("start-linux.ps1", "shutdown-linux.ps1"):
+    def test_linux_lifecycle_entrypoints_are_executable_bash(self):
+        for relative in ("start-linux.sh", "shutdown-linux.sh"):
             path = ROOT / relative
             with self.subTest(path=relative):
-                source = path.read_text()
-                self.assertTrue(source.startswith("[CmdletBinding()]") or source.startswith("#requires"))
+                self.assertTrue(path.stat().st_mode & 0o111, f"{relative} must be executable")
+                self.assertTrue(path.read_text().startswith("#!/usr/bin/env bash"))
+
+    def test_linux_powershell_wrappers_are_not_present(self):
+        self.assertFalse((ROOT / "start-linux.ps1").exists())
+        self.assertFalse((ROOT / "shutdown-linux.ps1").exists())
 
     def test_compose_and_terraform_are_not_empty(self):
         self.assertGreater((ROOT / "infrastructure/docker/compose.yaml").stat().st_size, 100)
