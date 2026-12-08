@@ -37,7 +37,7 @@ flowchart TB
 | PostgreSQL | Stores application data and user records |
 | Redis | Provides application caching |
 | OpenBao | Stores runtime application configuration and secrets; the API retrieves them through AppRole |
-| Bash (Linux) / PowerShell (Windows) | Coordinates platform lifecycle; Windows retains the full PowerShell provisioning workflow |
+| Bash + PowerShell 7 (Linux) / PowerShell 7 (Windows) | Coordinates full provisioning, verification, and controlled shutdown |
 
 The platform uses namespace isolation for the **platform** and **secrets** workloads. NetworkPolicies apply default-deny rules and explicitly allow the communication paths required by the gateway, API, database, cache, DNS, and OpenBao.
 
@@ -58,7 +58,7 @@ The platform uses namespace isolation for the **platform** and **secrets** workl
 
 ### Prerequisites
 
-Linux uses native **Bash** scripts. Windows uses **PowerShell 7+** scripts. The Windows workflow retains the full provisioning sequence; Linux currently provides safe recovery of an existing Kind cluster, CNI/storage checks, and controlled shutdown.
+Linux uses Bash entrypoints that call the shared PowerShell 7 provisioning workflow. Windows uses the same PowerShell workflow directly.
 
 Install and make available in PATH:
 
@@ -67,32 +67,33 @@ Install and make available in PATH:
 - kind
 - kubectl
 - OpenSSL
-- Python and Terraform only for LocalStack mode
+- Python, pytest, and the project test dependencies for the Linux full-verification entrypoint; Terraform only for LocalStack mode
 
-On Debian, install Docker Engine using Docker's Debian installation instructions, then install PowerShell 7, kind, kubectl, and OpenSSL. Ensure your user can access the Docker socket (for example, through the `docker` group) and start a new login session after changing group membership.
+On Debian, install Docker Engine using Docker's Debian installation instructions, then install PowerShell 7, kind, kubectl, OpenSSL, and Python. Install test/API dependencies with `python3 -m pip install -r requirements-dev.txt -r platform/api/requirements.txt`. Ensure your user can access the Docker socket (for example, through the `docker` group) and start a new login session after changing group membership.
 
 ### Deploy the Kubernetes platform
 
 On Linux, run from the repository root:
 
-```powershell
-pwsh ./start-linux.ps1
+```bash
+./start-linux.sh
 ```
 
 On Windows, run:
 
 ```powershell
-./start.ps1
+./start-windows.ps1
 ```
 
-The Windows entrypoint delegates to the full PowerShell Kubernetes workflow, which creates or reuses the kind cluster, installs Calico and local persistent storage, deploys PostgreSQL and Redis, provisions OpenBao, applies NetworkPolicies, builds and deploys the API, configures the TLS gateway, and runs configured smoke tests. The Linux script intentionally does not create or replace clusters and does not initialize/unseal OpenBao or rebuild application images; it recovers an existing cluster, installs Calico before waiting for node readiness, verifies local-path storage, and reports workload status. Do not treat Linux recovery completion as proof that the complete application deployment is healthy.
+Both entrypoints run the same full Kubernetes provisioning workflow: create or reuse the Kind cluster, install Calico before waiting for node readiness, configure local-path storage, deploy PostgreSQL and Redis, provision or recover OpenBao using existing recovery material, apply NetworkPolicies, build and deploy the API, configure gateway TLS, and run smoke tests. The Linux shell entrypoint then runs repository/API tests, NetworkPolicy enforcement checks, HTTPS readiness, and final cluster/storage checks. It does not delete or recreate an existing cluster or reinitialize an already initialized OpenBao instance.
 
 To skip the API image build or the network-policy smoke tests:
 
-```powershell
-.\\start.ps1 -SkipBuild
-.\\start.ps1 -SkipNetworkTests
+```bash
+SKIP_BUILD=1 ./start-linux.sh
 ```
+
+On Windows, use `./start-windows.ps1 -SkipBuild` or `./start-windows.ps1 -SkipNetworkTests`.
 
 Do not use **-SkipNetworkTests** when you need to demonstrate or record a completed network-enforcement verification.
 
@@ -104,7 +105,7 @@ kubectl get pods,pvc -n platform
 kubectl get pods,pvc -n secrets
 kubectl get networkpolicies -A
 kubectl exec -n secrets openbao-0 -- bao status
-.\\scripts\\verification\\verify-security.ps1
+./scripts/verification/verify-security.ps1
 ```
 
 The gateway is exposed through the kind node ports configured by the manifests:
@@ -120,10 +121,16 @@ The gateway and OpenBao use locally generated certificates. A browser or client 
 Use the root lifecycle script:
 
 ```powershell
-.\\shutdown-windows.ps1
+./shutdown-windows.ps1
 ```
 
-The controlled shutdown scales down platform workloads and stops the kind node containers while preserving the cluster and persistent-volume data. On Linux run **pwsh ./shutdown-linux.ps1**; resume with **pwsh ./start-linux.ps1**. On Windows use **./shutdown.ps1** and **./start.ps1**.
+On Linux:
+
+```bash
+./shutdown-linux.sh
+```
+
+The controlled shutdown scales down platform workloads and stops the Kind node containers while preserving the cluster and persistent-volume data. Resume with `./start-linux.sh` on Linux or `./start-windows.ps1` on Windows.
 
 **Destructive operation:** deleting the kind cluster removes its local persistent data, including PostgreSQL and OpenBao data. Back up anything needed before deleting it.
 
