@@ -19,6 +19,6 @@ if (-not (Test-Path -LiteralPath $EntryPoint -PathType Leaf)) {
 
 Write-Host 'ENTERPRISE CLOUD PLATFORM - LINUX SHUTDOWN' -ForegroundColor Cyan
 & $EntryPoint @PSBoundParameters
-if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
+if (-not $?) {
     throw "Platform shutdown failed with exit code $LASTEXITCODE."
 }
