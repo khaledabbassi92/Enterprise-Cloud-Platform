@@ -69,7 +69,7 @@ Install and make available in PATH:
 - OpenSSL
 - Python, pytest, and the project test dependencies for the Linux full-verification entrypoint; Terraform only for LocalStack mode
 
-On Debian, install Docker Engine using Docker's Debian installation instructions, then install PowerShell 7, kind, kubectl, OpenSSL, and Python. Install test/API dependencies with `python3 -m pip install -r requirements-dev.txt -r platform/api/requirements.txt`. Ensure your user can access the Docker socket (for example, through the `docker` group) and start a new login session after changing group membership.
+On Debian, install Docker Engine using Docker's Debian installation instructions, then install PowerShell 7, kind, kubectl, OpenSSL, and Python. Create and activate a virtual environment, then install the API and test dependencies with `python3 -m venv .venv`, `source .venv/bin/activate`, and `python -m pip install -r platform/api/requirements.txt`. The API requirements file includes the test runner used by the Linux startup pipeline. Ensure your user can access the Docker socket (for example, through the `docker` group) and start a new login session after changing group membership.
 
 ### Deploy the Kubernetes platform
 
