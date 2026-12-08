@@ -59,7 +59,7 @@ try {
         kubectl apply -f -
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the gateway TLS Secret.' }
 
-    & kubectl apply -f .\platform\gateway\gateway.yaml
+    & kubectl apply -f $gatewayManifest
     if ($LASTEXITCODE -ne 0) { throw 'Could not apply the TLS-enabled gateway.' }
 
     & kubectl rollout restart deployment/platform-gateway -n platform
