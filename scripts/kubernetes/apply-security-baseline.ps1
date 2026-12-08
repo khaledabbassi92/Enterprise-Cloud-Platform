@@ -398,7 +398,7 @@ Write-Host '[7/9] Building and deploying platform API...' -ForegroundColor Cyan
 
 if (-not $SkipBuild) {
 
-    & docker build `
+    & docker build --progress=plain `
         -t platform-api:local `
         -f ./platform/api/Dockerfile `
         ./platform/api
