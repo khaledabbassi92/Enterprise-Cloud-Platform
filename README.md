@@ -58,25 +58,31 @@ The platform uses namespace isolation for the **platform** and **secrets** workl
 
 ### Prerequisites
 
-The primary deployment workflow is designed for Windows with PowerShell 5.1 or later.
+The lifecycle scripts use **PowerShell 7+** and support Linux (including Debian) and Windows.
 
 Install and make available in PATH:
 
-- Docker Desktop with the Docker Engine running
-- PowerShell 5.1+
+- Docker Engine (running) and Docker Compose v2 for LocalStack mode
+- PowerShell 7+
 - kind
 - kubectl
 - OpenSSL
+- Python and Terraform only for LocalStack mode
 
-The scripts validate these prerequisites before deploying. Git for Windows includes OpenSSL.
+On Debian, install Docker Engine using Docker's Debian installation instructions, then install PowerShell 7, kind, kubectl, and OpenSSL. Ensure your user can access the Docker socket (for example, through the `docker` group) and start a new login session after changing group membership.
 
 ### Deploy the Kubernetes platform
 
-From the repository root in PowerShell:
+On Linux, run from the repository root:
 
 ```powershell
-Set-ExecutionPolicy -Scope Process Bypass -Force
-.\\start.ps1
+pwsh ./start-linux.ps1
+```
+
+On Windows, run:
+
+```powershell
+./start.ps1
 ```
 
 The default mode is **Kubernetes**. The root start script delegates to the Kubernetes lifecycle workflow, which creates or reuses the kind cluster, installs Calico and local persistent storage, deploys PostgreSQL and Redis, provisions OpenBao, applies NetworkPolicies, builds and deploys the API, configures the TLS gateway, and runs the configured smoke tests.
@@ -117,7 +123,7 @@ Use the root lifecycle script:
 .\\shutdown.ps1
 ```
 
-The controlled shutdown scales down platform workloads and stops the kind node containers while preserving the cluster and persistent-volume data. Run **.\\start.ps1** to resume the environment.
+The controlled shutdown scales down platform workloads and stops the kind node containers while preserving the cluster and persistent-volume data. On Linux run **pwsh ./shutdown-linux.ps1**; resume with **pwsh ./start-linux.ps1**. On Windows use **./shutdown.ps1** and **./start.ps1**.
 
 **Destructive operation:** deleting the kind cluster removes its local persistent data, including PostgreSQL and OpenBao data. Back up anything needed before deleting it.
 
@@ -146,8 +152,8 @@ A configured test is evidence of the intended control only when the correspondin
 The deployment generates local credentials and OpenBao initialization material outside the repository:
 
 ```text
-%USERPROFILE%\\.enterprise-platform\\platform-credentials.json
-%USERPROFILE%\\.enterprise-platform\\openbao-init.json
+Linux: `$HOME/.enterprise-platform/platform-credentials.json` and `$HOME/.enterprise-platform/openbao-init.json`
+Windows: `%USERPROFILE%\\.enterprise-platform\\platform-credentials.json` and `%USERPROFILE%\\.enterprise-platform\\openbao-init.json`
 ```
 
 These files contain sensitive credentials and recovery information. **Never commit them, include them in a project archive, or send them by email.** Keep secure backups of the OpenBao recovery material. Loss of the recovery material can prevent recovery of the initialized OpenBao instance.
