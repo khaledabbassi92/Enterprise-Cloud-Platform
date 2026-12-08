@@ -366,7 +366,7 @@ if (-not $SkipBuild) {
     }
 }
 
-Invoke-KubectlChecked apply -f ./platform/api\api-deployment.yaml
+Invoke-KubectlChecked apply -f ./platform/api/api-deployment.yaml
 
 Invoke-KubectlChecked rollout status deployment/platform-api `
     -n platform --timeout=180s
