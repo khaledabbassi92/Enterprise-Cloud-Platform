@@ -39,17 +39,27 @@ function Stop-KubernetesPlatform {
     if ($LASTEXITCODE -eq 0) {
         foreach ($namespace in @('platform', 'secrets')) {
             foreach ($kind in @('deployment', 'statefulset')) {
-                $resources = @(& kubectl --context "kind-$Name" get $kind -n $namespace -o name 2>$null)
-                if ($LASTEXITCODE -ne 0) { throw "Failed listing $kind resources in namespace '$namespace'." }
+                # An empty resource type is normal (for example, no Deployments in secrets).
+                $resources = @(
+                    & kubectl --context "kind-$Name" get $kind -n $namespace -o name 2>$null
+                )
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Failed listing $kind resources in namespace '$namespace'."
+                }
                 if ($resources.Count -eq 0) {
                     Write-Host "No $kind resources in namespace '$namespace'; skipping." -ForegroundColor Gray
                     continue
                 }
+
                 & kubectl --context "kind-$Name" scale "$kind" --all --replicas=0 -n $namespace
-                if ($LASTEXITCODE -ne 0) { throw "Failed scaling $kind workloads in namespace '$namespace'." }
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Failed scaling $kind workloads in namespace '$namespace'."
+                }
             }
 
-            $pods = @(& kubectl --context "kind-$Name" get pods -n $namespace -o name 2>$null)
+            $pods = @(
+                & kubectl --context "kind-$Name" get pods -n $namespace -o name 2>$null
+            )
             if ($LASTEXITCODE -ne 0) { throw "Could not inspect pods in namespace '$namespace'." }
             if ($pods.Count -gt 0) {
                 & kubectl --context "kind-$Name" wait --for=delete pod --all -n $namespace --timeout=120s
