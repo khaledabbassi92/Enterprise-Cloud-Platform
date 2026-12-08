@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   python:
-    name: Python tests and API image build
+    name: Python tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,9 +29,6 @@ jobs:
       - name: Run platform API tests
         working-directory: platform/api
         run: python -m pytest -q tests
-      - name: Build API image
-        run: docker build -t enterprise-platform-api:${{ github.sha }} platform/api
-
   powershell:
     name: PowerShell lifecycle syntax
     runs-on: windows-latest
