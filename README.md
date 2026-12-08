@@ -1,6 +1,6 @@
 # Enterprise Cloud Platform
 
-A local Kubernetes platform focused on infrastructure security, secrets management, and controlled service communication. The primary deployment combines **kind, Calico, OpenBao, PostgreSQL, Redis, FastAPI, and an NGINX TLS gateway**, with native Bash lifecycle entrypoints for Linux and PowerShell lifecycle entrypoints for Windows. The Linux startup currently recovers and validates an existing cluster; full first-time provisioning and application/secrets deployment remain a separate implementation milestone.
+A local Kubernetes platform focused on infrastructure security, secrets management, and controlled service communication. The primary deployment combines **kind, Calico, OpenBao, PostgreSQL, Redis, FastAPI, and an NGINX TLS gateway**, with native Bash lifecycle entrypoints for Linux and PowerShell lifecycle entrypoints for Windows. Linux and Windows both execute the full provisioning workflow. Linux adds an automated test and post-deployment verification stage.
 
 The project is designed to run locally without an AWS account or cloud infrastructure costs. It is a development and learning environment, not a production-ready or compliance-certified platform.
 
@@ -87,11 +87,13 @@ On Windows, run:
 
 Both entrypoints run the same full Kubernetes provisioning workflow: create or reuse the Kind cluster, install Calico before waiting for node readiness, configure local-path storage, deploy PostgreSQL and Redis, provision or recover OpenBao using existing recovery material, apply NetworkPolicies, build and deploy the API, configure gateway TLS, and run smoke tests. The Linux shell entrypoint then runs repository/API tests, NetworkPolicy enforcement checks, HTTPS readiness, and final cluster/storage checks. It does not delete or recreate an existing cluster or reinitialize an already initialized OpenBao instance.
 
-To skip the API image build or the network-policy smoke tests:
+To skip the API image build on Linux:
 
 ```bash
 SKIP_BUILD=1 ./start-linux.sh
 ```
+
+On Windows, pass `-SkipBuild` or `-SkipNetworkTests` to `./start-windows.ps1`. On Linux, the full shell workflow always runs its separate NetworkPolicy verification stage.
 
 On Windows, use `./start-windows.ps1 -SkipBuild` or `./start-windows.ps1 -SkipNetworkTests`.
 
@@ -206,8 +208,12 @@ scripts/
 evidence/
   security/              Network-policy verification evidence
   reports/               Generated report evidence
-start.ps1                Root deployment entry point
-shutdown.ps1             Root controlled-shutdown entry point
+start-linux.sh           Linux full deployment and verification entry point
+start-linux.ps1          Linux PowerShell lifecycle wrapper
+shutdown-linux.sh        Linux controlled-shutdown entry point
+shutdown-linux.ps1       Linux PowerShell shutdown wrapper
+start-windows.ps1        Windows deployment entry point
+shutdown-windows.ps1     Windows controlled-shutdown entry point
 ```
 
 ## Further documentation
