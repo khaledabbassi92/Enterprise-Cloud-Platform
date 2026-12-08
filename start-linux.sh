@@ -67,7 +67,7 @@ for endpoint in health/live health/ready; do
     curl --insecure --fail --silent --show-error \
         --retry 20 --retry-connrefused --retry-delay 2 --max-time 10 \
         "https://localhost:8443/$endpoint"
-    printf '\\n'
+    printf '\n'
 done
 
 log "Verifying final Kubernetes state"
