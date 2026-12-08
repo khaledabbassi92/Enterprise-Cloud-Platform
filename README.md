@@ -1,6 +1,6 @@
 # Enterprise Cloud Platform
 
-A local Kubernetes platform focused on infrastructure security, secrets management, and controlled service communication. The primary deployment combines **kind, Calico, OpenBao, PostgreSQL, Redis, FastAPI, and an NGINX TLS gateway**, with a centralized PowerShell workflow for deployment and verification.
+A local Kubernetes platform focused on infrastructure security, secrets management, and controlled service communication. The primary deployment combines **kind, Calico, OpenBao, PostgreSQL, Redis, FastAPI, and an NGINX TLS gateway**, with native Bash lifecycle entrypoints for Linux and PowerShell lifecycle entrypoints for Windows. The Linux startup currently recovers and validates an existing cluster; full first-time provisioning and application/secrets deployment remain a separate implementation milestone.
 
 The project is designed to run locally without an AWS account or cloud infrastructure costs. It is a development and learning environment, not a production-ready or compliance-certified platform.
 
@@ -10,7 +10,7 @@ The main profile is the Kubernetes security platform:
 
 ```mermaid
 flowchart TB
-    Operator[Operator workstation] --> Start[PowerShell start.ps1]
+    Operator[Operator workstation] --> Start[Linux start-linux.sh / Windows start-windows.ps1]
     Start --> Kind[kind cluster]
     Kind --> Calico[Calico CNI]
     Kind --> Storage[local-path persistent storage]
@@ -37,7 +37,7 @@ flowchart TB
 | PostgreSQL | Stores application data and user records |
 | Redis | Provides application caching |
 | OpenBao | Stores runtime application configuration and secrets; the API retrieves them through AppRole |
-| PowerShell | Coordinates prerequisites, cluster lifecycle, deployment, and verification |
+| Bash (Linux) / PowerShell (Windows) | Coordinates platform lifecycle; Windows retains the full PowerShell provisioning workflow |
 
 The platform uses namespace isolation for the **platform** and **secrets** workloads. NetworkPolicies apply default-deny rules and explicitly allow the communication paths required by the gateway, API, database, cache, DNS, and OpenBao.
 
@@ -58,7 +58,7 @@ The platform uses namespace isolation for the **platform** and **secrets** workl
 
 ### Prerequisites
 
-The lifecycle scripts use **PowerShell 7+** and support Linux (including Debian) and Windows.
+Linux uses native **Bash** scripts. Windows uses **PowerShell 7+** scripts. The Windows workflow retains the full provisioning sequence; Linux currently provides safe recovery of an existing Kind cluster, CNI/storage checks, and controlled shutdown.
 
 Install and make available in PATH:
 
@@ -85,7 +85,7 @@ On Windows, run:
 ./start.ps1
 ```
 
-The default mode is **Kubernetes**. The root start script delegates to the Kubernetes lifecycle workflow, which creates or reuses the kind cluster, installs Calico and local persistent storage, deploys PostgreSQL and Redis, provisions OpenBao, applies NetworkPolicies, builds and deploys the API, configures the TLS gateway, and runs the configured smoke tests.
+The Windows entrypoint delegates to the full PowerShell Kubernetes workflow, which creates or reuses the kind cluster, installs Calico and local persistent storage, deploys PostgreSQL and Redis, provisions OpenBao, applies NetworkPolicies, builds and deploys the API, configures the TLS gateway, and runs configured smoke tests. The Linux script intentionally does not create or replace clusters and does not initialize/unseal OpenBao or rebuild application images; it recovers an existing cluster, installs Calico before waiting for node readiness, verifies local-path storage, and reports workload status. Do not treat Linux recovery completion as proof that the complete application deployment is healthy.
 
 To skip the API image build or the network-policy smoke tests:
 
@@ -165,13 +165,13 @@ The repository also contains a separate LocalStack demonstration for selected AW
 Start it with:
 
 ```powershell
-.\\start.ps1 -Mode LocalStack
+./start-windows.ps1 -Mode LocalStack
 ```
 
 Stop it with:
 
 ```powershell
-.\\shutdown.ps1 -Mode LocalStack
+./shutdown-windows.ps1 -Mode LocalStack
 ```
 
 This profile uses Docker Compose, Terraform, and LocalStack to demonstrate selected S3, DynamoDB, and SQS workflows. It uses local emulation and dummy credentials; it does not deploy resources to AWS.
