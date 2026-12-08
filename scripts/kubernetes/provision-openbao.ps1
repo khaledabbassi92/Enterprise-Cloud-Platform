@@ -13,7 +13,7 @@ $Namespace = 'secrets'
 $Pod = 'openbao-0'
 $Container = 'openbao'
 
-$CredentialDirectory = Join-Path $env:USERPROFILE '.enterprise-platform'
+$CredentialDirectory = Join-Path $HOME '.enterprise-platform'
 $RecoveryFile = Join-Path $CredentialDirectory 'openbao-init.json'
 $RepositoryRecoveryFile = Join-Path $Root 'openbao-init.json'
 
@@ -108,7 +108,7 @@ function New-OpenBaoCertificate {
         throw 'OpenSSL is required to generate the OpenBao TLS certificate.'
     }
 
-    $TempDirectory = Join-Path $env:TEMP (
+    $TempDirectory = Join-Path ([System.IO.Path]::GetTempPath()) (
         'openbao-tls-' + [guid]::NewGuid().ToString('N')
     )
 
@@ -325,7 +325,7 @@ if ($LASTEXITCODE -ne 0 -or -not $CertificateBase64) {
     throw 'Could not retrieve OpenBao TLS certificate.'
 }
 
-$CaFile = Join-Path $env:TEMP (
+$CaFile = Join-Path ([System.IO.Path]::GetTempPath()) (
     'openbao-ca-' + [guid]::NewGuid().ToString('N') + '.crt'
 )
 
