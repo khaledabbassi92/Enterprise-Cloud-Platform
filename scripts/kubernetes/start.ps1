@@ -81,12 +81,21 @@ try {
         }
     }
 
-    # A stopped kind cluster must become Ready before cluster-info checks run.
+    # Wait for the API only. This Kind profile sets disableDefaultCNI=true,
+    # so nodes are expected to remain NotReady until Calico is installed.
     if ($ExistingNodes.Count -gt 0) {
-        Write-Step "Waiting for the existing Kubernetes cluster to recover"
-        & kubectl --context "kind-$ClusterName" wait --for=condition=Ready nodes --all --timeout=180s
-        if ($LASTEXITCODE -ne 0) {
-            throw "The existing Kubernetes cluster did not recover within 180 seconds."
+        Write-Step "Waiting for the existing Kubernetes API to recover"
+        $apiReady = $false
+        for ($attempt = 0; $attempt -lt 90; $attempt++) {
+            & kubectl --context "kind-$ClusterName" cluster-info 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                $apiReady = $true
+                break
+            }
+            Start-Sleep -Seconds 2
+        }
+        if (-not $apiReady) {
+            throw "The existing Kubernetes API did not recover within 180 seconds."
         }
     }
 
@@ -105,14 +114,15 @@ try {
         throw "Kubernetes cluster creation failed."
     }
 
-    # Wait for the API and every kind node before applying workloads.
-    Write-Step "Waiting for Kubernetes nodes to become Ready"
-    & kubectl --context "kind-$ClusterName" wait --for=condition=Ready nodes --all --timeout=180s
+    # Confirm API availability, but do not wait for node readiness here.
+    # install-calico.ps1 installs the CNI and then waits for all nodes to become Ready.
+    Write-Step "Verifying Kubernetes API before CNI installation"
+    & kubectl --context "kind-$ClusterName" cluster-info
     if ($LASTEXITCODE -ne 0) {
-        throw "Kubernetes nodes did not become Ready within 180 seconds."
+        throw "Kubernetes API is not responding."
     }
 
-    # 3. Apply security baseline.
+    # 3. Apply security baseline (Calico is installed before node readiness).
     $BaselineScript = Join-Path $Root "scripts/kubernetes/apply-security-baseline.ps1"
 
     $BaselineArguments = @{
