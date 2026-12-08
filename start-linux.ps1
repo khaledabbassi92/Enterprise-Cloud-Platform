@@ -1,3 +1,4 @@
+#requires -Version 7.0
 [CmdletBinding()]
 param(
     [ValidateSet('Kubernetes', 'LocalStack', 'All')]
@@ -9,62 +10,117 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if (-not $IsLinux) { throw 'start-linux.ps1 must be run on Linux with PowerShell 7 or newer.' }
 
-if (-not $IsLinux) {
-    throw 'start-linux.ps1 must be run on Linux with PowerShell 7 or newer.'
+$Root = $PSScriptRoot
+$SharedStart = Join-Path $Root 'start-windows.ps1'
+if (-not (Test-Path -LiteralPath $SharedStart -PathType Leaf)) { throw "Shared startup entrypoint not found: $SharedStart" }
+
+function Require-Command {
+    param([Parameter(Mandatory)][string]$Name)
+    if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) { throw "Required command not found: $Name" }
 }
 
-if ($Mode -eq 'Kubernetes') {
-    $LinuxEntryPoint = Join-Path $PSScriptRoot 'start-linux.sh'
-    if (-not (Test-Path -LiteralPath $LinuxEntryPoint -PathType Leaf)) {
-        throw "Linux startup entrypoint not found: $LinuxEntryPoint"
+function Invoke-Checked {
+    param(
+        [Parameter(Mandatory)][string]$Command,
+        [Parameter(Mandatory)][string[]]$Arguments,
+        [Parameter(Mandatory)][string]$Description
+    )
+    & $Command @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Description failed with exit code $LASTEXITCODE." }
+}
+
+Push-Location -LiteralPath $Root
+try {
+    Write-Host 'ENTERPRISE CLOUD PLATFORM - LINUX START' -ForegroundColor Cyan
+    Write-Host "Mode: $Mode" -ForegroundColor Gray
+
+    foreach ($command in @('docker', 'pwsh')) { Require-Command -Name $command }
+    Invoke-Checked -Command 'docker' -Arguments @('info') -Description 'Docker Engine check'
+
+    if ($Mode -ne 'Kubernetes') {
+        $sharedArgs = @('-Mode', $Mode, '-ClusterName', $ClusterName)
+        if ($SkipBuild) { $sharedArgs += '-SkipBuild' }
+        if ($SkipNetworkTests) { $sharedArgs += '-SkipNetworkTests' }
+        & $SharedStart @sharedArgs
+        if (-not $?) { throw "Shared $Mode startup failed." }
+        return
     }
 
-    $PreviousClusterName = $env:CLUSTER_NAME
-    $PreviousSkipBuild = $env:SKIP_BUILD
-    $PreviousSkipNetworkTests = $env:SKIP_NETWORK_TESTS
+    foreach ($command in @('kind', 'kubectl', 'openssl', 'python3', 'curl')) { Require-Command -Name $command }
+    Invoke-Checked -Command 'kind' -Arguments @('version') -Description 'kind check'
+    Invoke-Checked -Command 'kubectl' -Arguments @('version', '--client') -Description 'kubectl check'
+    Invoke-Checked -Command 'openssl' -Arguments @('version') -Description 'OpenSSL check'
+    Invoke-Checked -Command 'python3' -Arguments @('-m', 'pytest', '--version') -Description 'pytest check'
+    Invoke-Checked -Command 'curl' -Arguments @('--version') -Description 'curl check'
 
+    Write-Host "`n[INFO] Compiling the API" -ForegroundColor Cyan
+    Invoke-Checked -Command 'python3' -Arguments @('-m', 'compileall', '-q', (Join-Path $Root 'platform/api/app')) -Description 'API compilation'
+    Write-Host "`n[INFO] Running repository tests" -ForegroundColor Cyan
+    Invoke-Checked -Command 'python3' -Arguments @('-m', 'pytest', '-q', (Join-Path $Root 'tests')) -Description 'Repository tests'
+
+    Write-Host "`n[INFO] Running API tests" -ForegroundColor Cyan
+    Push-Location (Join-Path $Root 'platform/api')
     try {
-        $env:CLUSTER_NAME = $ClusterName
+        Invoke-Checked -Command 'python3' -Arguments @('-m', 'pytest', '-q', 'tests') -Description 'Platform API tests'
+    } finally { Pop-Location }
 
-        if ($SkipBuild) {
-            $env:SKIP_BUILD = '1'
-        }
-        else {
-            Remove-Item Env:SKIP_BUILD -ErrorAction SilentlyContinue
-        }
+    $startupArgs = @('-Mode', 'Kubernetes', '-ClusterName', $ClusterName, '-SkipNetworkTests')
+    if ($SkipBuild) { $startupArgs += '-SkipBuild' }
+    Write-Host "`n[INFO] Provisioning Kubernetes platform" -ForegroundColor Cyan
+    & $SharedStart @startupArgs
+    if (-not $?) { throw 'Shared Kubernetes provisioning failed.' }
 
-        if ($SkipNetworkTests) {
-            $env:SKIP_NETWORK_TESTS = '1'
-        }
-        else {
-            Remove-Item Env:SKIP_NETWORK_TESTS -ErrorAction SilentlyContinue
-        }
+    $context = "kind-$ClusterName"
+    Write-Host "`n[INFO] Verifying Calico and storage provisioner" -ForegroundColor Cyan
+    Invoke-Checked -Command 'kubectl' -Arguments @('--context', $context, 'rollout', 'status', 'daemonset/calico-node', '-n', 'kube-system', '--timeout=300s') -Description 'Calico node rollout'
+    Invoke-Checked -Command 'kubectl' -Arguments @('--context', $context, 'rollout', 'status', 'deployment/calico-kube-controllers', '-n', 'kube-system', '--timeout=300s') -Description 'Calico controller rollout'
+    Invoke-Checked -Command 'kubectl' -Arguments @('--context', $context, 'rollout', 'status', 'deployment/local-path-provisioner', '-n', 'local-path-storage', '--timeout=180s') -Description 'Local-path provisioner rollout'
 
-        Write-Host 'Delegating to the complete Linux deployment and verification pipeline...' -ForegroundColor Cyan
-        & bash $LinuxEntryPoint
+    Write-Host "`n[INFO] Verifying persistent volume claims" -ForegroundColor Cyan
+    Invoke-Checked -Command 'kubectl' -Arguments @('--context', $context, 'wait', "--for=jsonpath={.status.phase}=Bound", 'pvc/postgres-data-postgres-0', '-n', 'platform', '--timeout=180s') -Description 'PostgreSQL PVC binding'
+    Invoke-Checked -Command 'kubectl' -Arguments @('--context', $context, 'wait', "--for=jsonpath={.status.phase}=Bound", 'pvc/data-openbao-0', '-n', 'secrets', '--timeout=180s') -Description 'OpenBao PVC binding'
 
-        if ($LASTEXITCODE -ne 0) {
-            throw "Linux deployment and verification pipeline failed with exit code $LASTEXITCODE."
-        }
-    }
-    finally {
-        if ($null -eq $PreviousClusterName) { Remove-Item Env:CLUSTER_NAME -ErrorAction SilentlyContinue } else { $env:CLUSTER_NAME = $PreviousClusterName }
-        if ($null -eq $PreviousSkipBuild) { Remove-Item Env:SKIP_BUILD -ErrorAction SilentlyContinue } else { $env:SKIP_BUILD = $PreviousSkipBuild }
-        if ($null -eq $PreviousSkipNetworkTests) { Remove-Item Env:SKIP_NETWORK_TESTS -ErrorAction SilentlyContinue } else { $env:SKIP_NETWORK_TESTS = $PreviousSkipNetworkTests }
+    if (-not $SkipNetworkTests) {
+        Write-Host "`n[INFO] Running live NetworkPolicy enforcement tests" -ForegroundColor Cyan
+        & (Join-Path $Root 'scripts/verification/verify-network-policies.ps1')
+        if (-not $?) { throw 'NetworkPolicy enforcement verification failed.' }
+    } else {
+        Write-Host '[INFO] NetworkPolicy enforcement tests explicitly skipped.' -ForegroundColor Yellow
     }
 
-    return
-}
+    Write-Host "`n[INFO] Checking API liveness and readiness through HTTPS gateway" -ForegroundColor Cyan
+    foreach ($endpoint in @('health/live', 'health/ready')) {
+        Invoke-Checked -Command 'curl' -Arguments @('--insecure', '--fail', '--silent', '--show-error', '--retry', '20', '--retry-connrefused', '--retry-delay', '2', '--max-time', '10', "https://localhost:8443/$endpoint") -Description "HTTPS $endpoint check"
+        Write-Host ''
+    }
 
-# LocalStack and combined modes retain the shared PowerShell lifecycle.
-$EntryPoint = Join-Path $PSScriptRoot 'start-windows.ps1'
-if (-not (Test-Path -LiteralPath $EntryPoint -PathType Leaf)) {
-    throw "Shared startup entrypoint not found: $EntryPoint"
-}
+    Write-Host "`n[INFO] Verifying final Kubernetes state" -ForegroundColor Cyan
+    Invoke-Checked -Command 'kubectl' -Arguments @('--context', $context, 'wait', '--for=condition=Ready', 'nodes', '--all', '--timeout=180s') -Description 'Kubernetes node readiness'
+    Invoke-Checked -Command 'kubectl' -Arguments @('--context', $context, 'rollout', 'status', 'deployment/platform-api', '-n', 'platform', '--timeout=180s') -Description 'Platform API rollout'
+    Invoke-Checked -Command 'kubectl' -Arguments @('--context', $context, 'rollout', 'status', 'deployment/platform-gateway', '-n', 'platform', '--timeout=180s') -Description 'Platform gateway rollout'
+    Invoke-Checked -Command 'kubectl' -Arguments @('--context', $context, 'rollout', 'status', 'statefulset/postgres', '-n', 'platform', '--timeout=180s') -Description 'PostgreSQL rollout'
+    Invoke-Checked -Command 'kubectl' -Arguments @('--context', $context, 'rollout', 'status', 'deployment/redis', '-n', 'platform', '--timeout=180s') -Description 'Redis rollout'
+    Invoke-Checked -Command 'kubectl' -Arguments @('--context', $context, 'rollout', 'status', 'statefulset/openbao', '-n', 'secrets', '--timeout=180s') -Description 'OpenBao rollout'
 
-Write-Host 'ENTERPRISE CLOUD PLATFORM - LINUX START' -ForegroundColor Cyan
-& $EntryPoint @PSBoundParameters
-if (-not $?) {
-    throw 'Shared platform startup failed.'
+    $checks = @(
+        @{Title='NODES'; Args=@('--context', $context, 'get', 'nodes', '-o', 'wide')},
+        @{Title='CALICO'; Args=@('--context', $context, 'get', 'daemonset', 'calico-node', '-n', 'kube-system')},
+        @{Title='STORAGE CLASSES'; Args=@('--context', $context, 'get', 'storageclass')},
+        @{Title='PERSISTENT VOLUME CLAIMS'; Args=@('--context', $context, 'get', 'pvc', '-A')},
+        @{Title='WORKLOADS'; Args=@('--context', $context, 'get', 'pods', '-A', '-o', 'wide')}
+    )
+    foreach ($check in $checks) {
+        Write-Host "`n===== $($check.Title) =====" -ForegroundColor Cyan
+        Invoke-Checked -Command 'kubectl' -Arguments $check.Args -Description "$($check.Title) listing"
+    }
+
+    Write-Host "`n[SUCCESS] Deployment and all configured verification stages completed." -ForegroundColor Green
+    Write-Host "[INFO] Credentials and OpenBao recovery files remain under: $HOME/.enterprise-platform" -ForegroundColor Gray
 }
+catch {
+    Write-Error "LINUX STARTUP FAILED: $($_.Exception.Message)"
+    throw
+}
+finally { Pop-Location }
