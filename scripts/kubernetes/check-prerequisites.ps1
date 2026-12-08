@@ -21,8 +21,8 @@ Write-Host " ENTERPRISE CLOUD PLATFORM PREREQUISITES" -ForegroundColor Cyan
 Write-Host "========================================`n" -ForegroundColor Cyan
 
 # PowerShell version
-if ($PSVersionTable.PSVersion.Major -lt 5) {
-    throw "PowerShell 5.1 or newer is required."
+if ($PSVersionTable.PSVersion.Major -lt 7) {
+    throw "PowerShell 7 or newer is required for the cross-platform lifecycle scripts."
 }
 
 Write-Host "  [OK] PowerShell $($PSVersionTable.PSVersion)" -ForegroundColor Green
