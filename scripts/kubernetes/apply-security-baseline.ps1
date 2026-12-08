@@ -1,4 +1,4 @@
-﻿
+
 [CmdletBinding()]
 param(
     [string]$ClusterName = 'enterprise-platform',
@@ -168,28 +168,45 @@ $credentialFile = Join-Path $credentialDir 'platform-credentials.json'
 
 New-Item -ItemType Directory -Path $credentialDir -Force | Out-Null
 
-$stored = if (Test-Path $credentialFile) {
-    Get-Content $credentialFile -Raw | ConvertFrom-Json
+$stored = if (Test-Path -LiteralPath $credentialFile -PathType Leaf) {
+    $credentialJson = Get-Content -LiteralPath $credentialFile -Raw
+
+    if ([string]::IsNullOrWhiteSpace($credentialJson)) {
+        @{}
+    }
+    else {
+        $parsedCredentials = $credentialJson | ConvertFrom-Json -AsHashtable
+
+        if ($null -eq $parsedCredentials -or $parsedCredentials -isnot [System.Collections.IDictionary]) {
+            throw "Credential file must contain a JSON object: $credentialFile"
+        }
+
+        $parsedCredentials
+    }
 }
 else {
-    [pscustomobject]@{}
+    @{}
 }
 
 function Get-StoredCredentialValue {
     param(
         [Parameter(Mandatory)]
-        [object]$CredentialObject,
+        [System.Collections.IDictionary]$CredentialObject,
         [Parameter(Mandatory)]
         [string]$Name
     )
 
-    $property = $CredentialObject.PSObject.Properties[$Name]
-
-    if ($null -eq $property) {
+    if (-not $CredentialObject.Contains($Name)) {
         return $null
     }
 
-    return $property.Value
+    $value = $CredentialObject[$Name]
+
+    if ($null -eq $value -or [string]::IsNullOrWhiteSpace([string]$value)) {
+        return $null
+    }
+
+    return [string]$value
 }
 
 $dbPassword = Get-ExistingSecretValue `
