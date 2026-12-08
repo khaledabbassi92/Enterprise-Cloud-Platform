@@ -2,6 +2,8 @@
 .env
 *.pem
 *.key
+keys.txt
+.enterprise-platform/
 
 # Python
 .venv/
