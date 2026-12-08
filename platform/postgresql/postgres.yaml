@@ -56,42 +56,6 @@ spec:
         seccompProfile:
           type: RuntimeDefault
 
-      # local-path uses hostPath-backed directories. Kubernetes does not
-      # reliably apply fsGroup ownership changes to hostPath volumes, so
-      # prepare the persistent directory before PostgreSQL starts.
-      initContainers:
-        - name: prepare-postgres-data
-          image: postgres:17-alpine
-          imagePullPolicy: IfNotPresent
-          command:
-            - sh
-            - -ec
-            - |
-              chown -R 70:70 /var/lib/postgresql/data
-              chmod 700 /var/lib/postgresql/data
-          securityContext:
-            runAsNonRoot: false
-            runAsUser: 0
-            runAsGroup: 0
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
-              add:
-                - CHOWN
-                - FOWNER
-                - DAC_OVERRIDE
-          resources:
-            requests:
-              cpu: 10m
-              memory: 16Mi
-            limits:
-              cpu: 100m
-              memory: 64Mi
-          volumeMounts:
-            - name: postgres-data
-              mountPath: /var/lib/postgresql/data
-
       containers:
         - name: postgres
           image: postgres:17-alpine
