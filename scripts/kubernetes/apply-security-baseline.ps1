@@ -163,7 +163,7 @@ Invoke-KubectlChecked apply -f .\security\rbac\platform-api.yaml
 
 Write-Host '[3/9] Creating/reusing application credentials...' -ForegroundColor Cyan
 
-$credentialDir = Join-Path $env:USERPROFILE '.enterprise-platform'
+$credentialDir = Join-Path $HOME '.enterprise-platform'
 $credentialFile = Join-Path $credentialDir 'platform-credentials.json'
 
 New-Item -ItemType Directory -Path $credentialDir -Force | Out-Null
