@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 jobs:
-  api:
-    name: API tests and image build
+  python:
+    name: Python tests and API image build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,16 +19,16 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - name: Install API dependencies
+          cache-dependency-path: platform/api/requirements.txt
+      - name: Install API and test dependencies
         run: python -m pip install -r platform/api/requirements.txt
-      - name: Compile and test API
-        working-directory: platform/api
+      - name: Compile and test repository
         run: |
-          python -m compileall -q app
+          python -m compileall -q app platform/api/app
           python -m pytest -q tests
+          python -m pytest -q platform/api/tests
       - name: Build API image
         run: docker build -t enterprise-platform-api:${{ github.sha }} platform/api
-
 
   powershell:
     name: PowerShell lifecycle syntax
@@ -39,10 +39,17 @@ jobs:
         shell: pwsh
         run: |
           $files = @(
-            "start.ps1",
-            "shutdown.ps1",
+            "start-linux.ps1",
+            "shutdown-linux.ps1",
+            "start-windows.ps1",
+            "shutdown-windows.ps1",
             "scripts/kubernetes/start.ps1",
             "scripts/kubernetes/apply-security-baseline.ps1",
+            "scripts/kubernetes/provision-openbao.ps1",
+            "scripts/kubernetes/install-calico.ps1",
+            "scripts/kubernetes/install-local-path.ps1",
+            "scripts/verification/test-openbao.ps1",
+            "scripts/verification/verify-network-policies.ps1",
             "scripts/localstack/start.ps1",
             "scripts/localstack/shutdown.ps1"
           )
@@ -73,7 +80,52 @@ jobs:
             exit 1
           }
 
-          Write-Host "All centralized lifecycle scripts parsed successfully."
+          Write-Host "All Linux, Windows, Kubernetes, OpenBao, and LocalStack scripts parsed successfully."
+
+  linux-shell:
+    name: Linux entrypoint checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Bash syntax and executable bits
+        run: |
+          bash -n start-linux.sh
+          bash -n shutdown-linux.sh
+          test -x start-linux.sh
+          test -x shutdown-linux.sh
+
+  kubernetes-e2e:
+    name: Full Linux Kubernetes deployment
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [python, powershell, linux-shell]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: platform/api/requirements.txt
+      - name: Install API and test dependencies
+        run: python -m pip install -r platform/api/requirements.txt
+      - name: Verify PowerShell 7
+        run: pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: v1.37.0
+      - name: Install kind
+        run: |
+          curl -fsSLo kind https://kind.sigs.k8s.io/dl/v0.34.0/kind-linux-amd64
+          chmod +x kind
+          sudo mv kind /usr/local/bin/kind
+          kind version
+      - name: Verify Docker
+        run: docker info
+      - name: Run the complete Linux startup pipeline
+        env:
+          CLUSTER_NAME: enterprise-platform-ci
+        run: ./start-linux.sh
 
   terraform:
     name: Terraform validation
