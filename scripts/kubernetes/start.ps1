@@ -81,14 +81,8 @@ try {
         }
     }
 
-    # A stopped kind cluster must become Ready before cluster-info checks run.
-    if ($ExistingNodes.Count -gt 0) {
-        Write-Step "Waiting for the existing Kubernetes cluster to recover"
-        & kubectl --context "kind-$ClusterName" wait --for=condition=Ready nodes --all --timeout=180s
-        if ($LASTEXITCODE -ne 0) {
-            throw "The existing Kubernetes cluster did not recover within 180 seconds."
-        }
-    }
+    # Do not wait for node readiness here: this cluster disables kindnet.
+    # Calico must be installed by the security baseline before nodes can become Ready.
 
     # 2. Create or reuse Kubernetes cluster.
     Write-Step "Creating or reusing Kubernetes cluster"
@@ -103,13 +97,6 @@ try {
 
     if ($LASTEXITCODE -ne 0) {
         throw "Kubernetes cluster creation failed."
-    }
-
-    # Wait for the API and every kind node before applying workloads.
-    Write-Step "Waiting for Kubernetes nodes to become Ready"
-    & kubectl --context "kind-$ClusterName" wait --for=condition=Ready nodes --all --timeout=180s
-    if ($LASTEXITCODE -ne 0) {
-        throw "Kubernetes nodes did not become Ready within 180 seconds."
     }
 
     # 3. Apply security baseline.
