@@ -103,18 +103,22 @@ fi
 if kubectl --context "$CONTEXT" get statefulset openbao -n secrets >/dev/null 2>&1; then
   log "Waiting for OpenBao container to start (not for Ready: it may require unsealing)"
   deadline=$((SECONDS + COMPONENT_TIMEOUT_SECONDS))
-  until kubectl --context "$CONTEXT" get pods -n secrets -l app.kubernetes.io/name=openbao -o jsonpath='{.items[0].status.phase}' 2>/dev/null | grep -qx Running; do
+  until kubectl --context "$CONTEXT" get pod openbao-0 -n secrets -o jsonpath='{.status.phase}' 2>/dev/null | grep -qx Running; do
     (( SECONDS < deadline )) || { warn "OpenBao pod did not reach Running. Inspect: kubectl --context $CONTEXT describe pod -n secrets"; break; }
     sleep 3
   done
-  if kubectl --context "$CONTEXT" exec -n secrets openbao-0 -- bao status -format=json >/tmp/enterprise-openbao-status.json 2>/dev/null; then
-    if grep -q '"sealed"[[:space:]]*:[[:space:]]*true' /tmp/enterprise-openbao-status.json; then
-      warn "OpenBao is sealed. Do not initialize it again. Restore/use the existing recovery material and run the OpenBao unseal/provisioning procedure."
-    else
-      log "OpenBao reports unsealed."
-    fi
+  status_json=''
+  if status_json="$(kubectl --context "$CONTEXT" exec -n secrets openbao-0 -- bao status -format=json 2>/dev/null)"; then
+    status_rc=0
   else
-    warn "Could not query OpenBao status yet. Check pod logs and existing recovery material; do not reinitialize."
+    status_rc=$? # bao status returns 2 when initialized but sealed
+  fi
+  if [[ "$status_rc" -eq 0 || "$status_rc" -eq 2 ]] && grep -q '"sealed"[[:space:]]*:[[:space:]]*true' <<<"$status_json"; then
+    warn "OpenBao is sealed. Do not initialize it again. Use the existing recovery material and perform the unseal/provisioning procedure."
+  elif [[ "$status_rc" -eq 0 ]] && grep -q '"sealed"[[:space:]]*:[[:space:]]*false' <<<"$status_json"; then
+    log "OpenBao reports unsealed."
+  else
+    warn "Could not determine OpenBao seal status. Check pod logs and existing recovery material; do not reinitialize."
   fi
 else
   warn "OpenBao StatefulSet not found."
