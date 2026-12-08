@@ -34,7 +34,9 @@ log "Running repository tests"
 python3 -m pytest -q "$ROOT_DIR/tests"
 
 log "Running API tests"
-python3 -m pytest -q "$ROOT_DIR/platform/api/tests"
+pushd "$ROOT_DIR/platform/api" >/dev/null
+python3 -m pytest -q tests
+popd >/dev/null
 
 ARGS=(-Mode Kubernetes -ClusterName "$CLUSTER_NAME" -SkipNetworkTests)
 if [[ "$SKIP_BUILD" == "1" ]]; then
