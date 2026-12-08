@@ -29,6 +29,7 @@ jobs:
       - name: Run platform API tests
         working-directory: platform/api
         run: python -m pytest -q tests
+
   powershell:
     name: PowerShell lifecycle syntax
     runs-on: windows-latest
@@ -52,7 +53,6 @@ jobs:
             "scripts/localstack/start.ps1",
             "scripts/localstack/shutdown.ps1"
           )
-
           $parseFailures = @()
           foreach ($relativePath in $files) {
             $path = Join-Path $env:GITHUB_WORKSPACE $relativePath
@@ -60,44 +60,24 @@ jobs:
               $parseFailures += "Missing lifecycle script: $relativePath"
               continue
             }
-
             $tokens = $null
             $errors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile(
-              $path,
-              [ref]$tokens,
-              [ref]$errors
-            ) | Out-Null
-
+            [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors) | Out-Null
             foreach ($parseError in $errors) {
               $parseFailures += "$relativePath : $($parseError.Message) (line $($parseError.Extent.StartLineNumber))"
             }
           }
-
           if ($parseFailures.Count -gt 0) {
             $parseFailures | ForEach-Object { Write-Error $_ }
             exit 1
           }
-
           Write-Host "All Linux, Windows, Kubernetes, OpenBao, and LocalStack scripts parsed successfully."
-
-  linux-shell:
-    name: Linux entrypoint checks
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Validate Bash syntax and executable bits
-        run: |
-          bash -n start-linux.sh
-          bash -n shutdown-linux.sh
-          test -x start-linux.sh
-          test -x shutdown-linux.sh
 
   kubernetes-e2e:
     name: Full Linux Kubernetes deployment
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    needs: [python, powershell, linux-shell]
+    needs: [python, powershell]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -122,9 +102,7 @@ jobs:
       - name: Verify Docker
         run: docker info
       - name: Run the complete Linux startup pipeline
-        env:
-          CLUSTER_NAME: enterprise-platform-ci
-        run: ./start-linux.sh
+        run: pwsh -NoLogo -NoProfile -File ./start-linux.ps1 -ClusterName enterprise-platform-ci
 
   terraform:
     name: Terraform validation
