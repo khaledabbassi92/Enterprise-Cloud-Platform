@@ -1,8 +1,10 @@
+# syntax=docker/dockerfile:1.7
 
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /app
 
@@ -11,11 +13,14 @@ RUN groupadd --system app && \
 
 COPY requirements.txt .
 
-RUN pip install \
-    --no-cache-dir \
-    --retries 10 \
-    --timeout 120 \
-    -r requirements.txt
+# Cache downloaded wheels between builds and fail quickly when the package
+# index is unreachable instead of spending many minutes retrying.
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install \
+        --no-input \
+        --retries 2 \
+        --timeout 30 \
+        -r requirements.txt
 
 COPY app/ ./app/
 
