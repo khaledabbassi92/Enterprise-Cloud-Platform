@@ -15,12 +15,13 @@ log()  { printf '\n[INFO] %s\n' "$*"; }
 fail() { printf '\n[ERROR] %s\n' "$*" >&2; exit 1; }
 require() { command -v "$1" >/dev/null 2>&1 || fail "Required command not found: $1"; }
 
-for cmd in docker kind kubectl openssl pwsh python3; do require "$cmd"; done
+for cmd in docker kind kubectl openssl pwsh python3 curl; do require "$cmd"; done
 
 docker info >/dev/null 2>&1 || fail "Docker Engine is unavailable or this user cannot access it."
 kind version >/dev/null 2>&1 || fail "Kind is installed but cannot run."
 kubectl version --client >/dev/null 2>&1 || fail "kubectl is installed but cannot run."
 openssl version >/dev/null 2>&1 || fail "OpenSSL is installed but cannot run."
+curl --version >/dev/null 2>&1 || fail "curl is installed but cannot run."
 python3 -m pytest --version >/dev/null 2>&1 || fail "pytest is required. Install the project test dependencies before starting."
 
 ARGS=(-Mode Kubernetes -ClusterName "$CLUSTER_NAME" -SkipNetworkTests)
@@ -46,6 +47,9 @@ log "Running Kubernetes NetworkPolicy enforcement tests"
 pwsh -NoLogo -NoProfile -File "$ROOT_DIR/scripts/verification/verify-network-policies.ps1"
 
 CONTEXT="kind-$CLUSTER_NAME"
+log "Checking HTTPS gateway readiness"
+curl --insecure --fail --silent --show-error https://localhost:8443/health/ready
+
 log "Verifying final cluster, workloads, storage and CNI"
 kubectl --context "$CONTEXT" wait --for=condition=Ready nodes --all --timeout=180s
 kubectl --context "$CONTEXT" rollout status deployment/platform-api -n platform --timeout=180s
