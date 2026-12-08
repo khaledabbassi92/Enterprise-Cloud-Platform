@@ -35,12 +35,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Parse lifecycle scripts
+      - name: Parse PowerShell lifecycle scripts
         shell: pwsh
         run: |
           $files = @(
-            "start-linux.ps1",
-            "shutdown-linux.ps1",
             "start-windows.ps1",
             "shutdown-windows.ps1",
             "scripts/kubernetes/start.ps1",
@@ -71,7 +69,7 @@ jobs:
             $parseFailures | ForEach-Object { Write-Error $_ }
             exit 1
           }
-          Write-Host "All Linux, Windows, Kubernetes, OpenBao, and LocalStack scripts parsed successfully."
+          Write-Host "All Windows, Kubernetes, OpenBao, and LocalStack scripts parsed successfully."
 
   kubernetes-e2e:
     name: Full Linux Kubernetes deployment
@@ -101,8 +99,10 @@ jobs:
           kind version
       - name: Verify Docker
         run: docker info
-      - name: Run the complete Linux startup pipeline
-        run: pwsh -NoLogo -NoProfile -File ./start-linux.ps1 -ClusterName enterprise-platform-ci
+      - name: Run the complete Linux Bash startup pipeline
+        env:
+          CLUSTER_NAME: enterprise-platform-ci
+        run: ./start-linux.sh
 
   terraform:
     name: Terraform validation
