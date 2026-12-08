@@ -90,7 +90,7 @@ Write-Host "  [OK] $opensslVersion" -ForegroundColor Green
 
 # Repository configuration
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$kindConfig = Join-Path $root 'kubernetes\config\kind-config.yaml'
+$kindConfig = Join-Path $root 'kubernetes/config/kind-config.yaml'
 
 if (-not (Test-Path $kindConfig)) {
     throw "Kind configuration not found: $kindConfig"
