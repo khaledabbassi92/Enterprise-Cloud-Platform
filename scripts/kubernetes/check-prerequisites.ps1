@@ -112,7 +112,7 @@ Expected in kubernetes/config/kind-config.yaml:
 Write-Host "  [OK] Kind configuration exists and disables the default CNI." -ForegroundColor Green
 
 # Current user credential directory
-$credentialDir = Join-Path $env:USERPROFILE '.enterprise-platform'
+$credentialDir = Join-Path $HOME '.enterprise-platform'
 
 if (-not (Test-Path $credentialDir)) {
     New-Item -ItemType Directory -Path $credentialDir -Force | Out-Null
