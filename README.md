@@ -106,6 +106,12 @@ kubectl get networkpolicies -A
 .\shutdown.ps1
 ```
 
+On Linux, from the repository root:
+
+```bash
+./shutdown-linux.sh
+```
+
 This performs an orderly shutdown of platform workloads and stops the kind node containers. It preserves the kind cluster definition and persistent-volume data. It does **not** delete the cluster or its data.
 
 Kubernetes does not provide a native command to pause an entire kind cluster while retaining its state. `kind delete cluster` is destructive; it removes the cluster and its local persistent data. The root shutdown script coordinates workload scale-down and the underlying Docker node-container shutdown.
