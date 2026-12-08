@@ -40,8 +40,13 @@ pwsh -NoLogo -NoProfile -File "$ROOT_DIR/start-linux.ps1" "${ARGS[@]}"
 log "Compiling platform API"
 python3 -m compileall -q "$ROOT_DIR/platform/api/app"
 
-log "Running repository Python test suite"
-python3 -m pytest -q "$ROOT_DIR"
+log "Running repository unit tests"
+python3 -m pytest -q "$ROOT_DIR/tests"
+
+log "Running platform API tests"
+pushd "$ROOT_DIR/platform/api" >/dev/null
+python3 -m pytest -q tests
+popd >/dev/null
 
 log "Running Kubernetes NetworkPolicy enforcement tests"
 pwsh -NoLogo -NoProfile -File "$ROOT_DIR/scripts/verification/verify-network-policies.ps1"
