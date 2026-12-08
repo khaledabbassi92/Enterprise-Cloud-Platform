@@ -168,39 +168,50 @@ $credentialFile = Join-Path $credentialDir 'platform-credentials.json'
 
 New-Item -ItemType Directory -Path $credentialDir -Force | Out-Null
 
-$stored = if (Test-Path -LiteralPath $credentialFile -PathType Leaf) {
+$stored = [ordered]@{}
+if (Test-Path -LiteralPath $credentialFile -PathType Leaf) {
     $credentialJson = Get-Content -LiteralPath $credentialFile -Raw
 
-    if ([string]::IsNullOrWhiteSpace($credentialJson)) {
-        @{}
-    }
-    else {
+    if (-not [string]::IsNullOrWhiteSpace($credentialJson)) {
         $parsedCredentials = $credentialJson | ConvertFrom-Json -AsHashtable
 
-        if ($null -eq $parsedCredentials -or $parsedCredentials -isnot [System.Collections.IDictionary]) {
+        if ($parsedCredentials -is [System.Collections.IDictionary]) {
+            foreach ($key in $parsedCredentials.Keys) {
+                $stored[[string]$key] = $parsedCredentials[$key]
+            }
+        }
+        elseif ($null -ne $parsedCredentials) {
+            foreach ($property in $parsedCredentials.PSObject.Properties) {
+                $stored[$property.Name] = $property.Value
+            }
+        }
+        else {
             throw "Credential file must contain a JSON object: $credentialFile"
         }
-
-        $parsedCredentials
     }
-}
-else {
-    @{}
 }
 
 function Get-StoredCredentialValue {
     param(
         [Parameter(Mandatory)]
-        [System.Collections.IDictionary]$CredentialObject,
+        [object]$CredentialObject,
         [Parameter(Mandatory)]
         [string]$Name
     )
 
-    if (-not $CredentialObject.Contains($Name)) {
-        return $null
-    }
+    $value = $null
 
-    $value = $CredentialObject[$Name]
+    if ($CredentialObject -is [System.Collections.IDictionary]) {
+        if ($CredentialObject.Contains($Name)) {
+            $value = $CredentialObject[$Name]
+        }
+    }
+    else {
+        $property = $CredentialObject.PSObject.Properties[$Name]
+        if ($null -ne $property) {
+            $value = $property.Value
+        }
+    }
 
     if ($null -eq $value -or [string]::IsNullOrWhiteSpace([string]$value)) {
         return $null
