@@ -75,6 +75,15 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 .\start.ps1
 ```
 
+On Linux (Debian/Ubuntu), install Docker Engine, Kind, kubectl, OpenSSL, PowerShell 7, Python 3 and pytest, then run from the repository root:
+
+```bash
+./start-linux.sh
+```
+
+The Linux entry point runs the same Kubernetes provisioning lifecycle, then executes the Python test suite, OpenBao provisioning smoke test, NetworkPolicy enforcement tests, HTTPS gateway readiness check and final cluster/storage verification. Set `SKIP_BUILD=1` to reuse the existing local API image, or `CLUSTER_NAME=my-cluster` to select another Kind cluster.
+
+
 No additional command is required to start Kubernetes components individually. The root entry point creates or reuses the configured kind cluster, installs the required cluster networking and storage components, deploys the platform services, configures OpenBao and NetworkPolicies, deploys the API and gateway, and runs the configured smoke tests.
 
 ### Verify
