@@ -4,11 +4,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$gatewayManifest = Join-Path $root 'platform/gateway/gateway.yaml'
 $existing = (& kubectl get secret platform-gateway-tls -n platform --ignore-not-found -o name 2>$null | Out-String).Trim()
 
 if ($existing -and -not $RotateCertificate) {
     Write-Host 'Reusing existing platform-gateway-tls Secret.' -ForegroundColor Cyan
-    & kubectl apply -f .\platform\gateway\gateway.yaml
+    & kubectl apply -f $gatewayManifest
     if ($LASTEXITCODE -ne 0) { throw 'Could not apply the gateway manifest.' }
     & kubectl rollout status deployment/platform-gateway -n platform --timeout=120s
     if ($LASTEXITCODE -ne 0) { throw 'Gateway deployment did not become Ready.' }
@@ -17,10 +19,10 @@ if ($existing -and -not $RotateCertificate) {
 
 $openssl = Get-Command openssl -ErrorAction SilentlyContinue
 if (-not $openssl) {
-    throw 'OpenSSL is required for local self-signed TLS generation. Git for Windows normally includes openssl.exe.'
+    throw 'OpenSSL is required for local self-signed TLS generation. Install OpenSSL and ensure its executable is available in PATH.'
 }
 
-$temp = Join-Path $env:TEMP ('enterprise-platform-tls-' + [guid]::NewGuid().ToString('N'))
+$temp = Join-Path ([System.IO.Path]::GetTempPath()) ('enterprise-platform-tls-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temp -Force | Out-Null
 $conf = Join-Path $temp 'openssl.cnf'
 $key = Join-Path $temp 'tls.key'
