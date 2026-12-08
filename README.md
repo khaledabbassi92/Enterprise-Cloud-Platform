@@ -120,7 +120,7 @@ The gateway and OpenBao use locally generated certificates. A browser or client 
 Use the root lifecycle script:
 
 ```powershell
-.\\shutdown.ps1
+.\\shutdown-windows.ps1
 ```
 
 The controlled shutdown scales down platform workloads and stops the kind node containers while preserving the cluster and persistent-volume data. On Linux run **pwsh ./shutdown-linux.ps1**; resume with **pwsh ./start-linux.ps1**. On Windows use **./shutdown.ps1** and **./start.ps1**.
