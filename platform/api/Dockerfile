@@ -13,13 +13,14 @@ RUN groupadd --system app && \
 
 COPY requirements.txt .
 
-# Cache downloaded wheels between builds and fail quickly when the package
-# index is unreachable instead of spending many minutes retrying.
+# Keep wheels cached between builds and fail promptly if the package index
+# cannot be reached. The Linux build uses host networking to avoid Docker
+# bridge DNS/routing problems on local Debian installations.
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install \
         --no-input \
-        --retries 2 \
-        --timeout 30 \
+        --retries 1 \
+        --timeout 15 \
         -r requirements.txt
 
 COPY app/ ./app/
