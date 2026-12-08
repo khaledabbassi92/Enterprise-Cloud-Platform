@@ -49,7 +49,7 @@ if ($LASTEXITCODE -ne 0) {
 Docker is installed but its daemon is unavailable.
 
 Start Docker Desktop, wait until its engine is running, then execute:
-    .\start.ps1
+    the appropriate start entry point for your operating system
 "@
 }
 
