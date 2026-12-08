@@ -12,7 +12,7 @@ $ProgressPreference = "SilentlyContinue"
 $Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $Root
 
-$CredentialDir = Join-Path $env:USERPROFILE ".enterprise-platform"
+$CredentialDir = Join-Path $HOME ".enterprise-platform"
 $OpenBaoRecoveryFile = Join-Path $CredentialDir "openbao-init.json"
 
 function Write-Step {
