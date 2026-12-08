@@ -392,18 +392,45 @@ for ($Attempt = 0; $Attempt -lt 90; $Attempt++) {
     if ($LASTEXITCODE -eq 0 -and $PodJson) {
         $PodObject = $PodJson | ConvertFrom-Json
 
-        $ContainerStatus = @(
-            $PodObject.status.containerStatuses |
-                Where-Object { $_.name -eq $Container }
-        ) | Select-Object -First 1
+        # Kubernetes may omit status.containerStatuses while the Pod is
+        # Pending or before the kubelet has created the container. Under
+        # StrictMode, direct access to that absent property throws instead
+        # of allowing the readiness loop to continue.
+        $PodStatusProperty = $PodObject.PSObject.Properties['status']
 
-        if (
-            $PodObject.status.phase -eq 'Running' -and
-            $ContainerStatus -and
-            $ContainerStatus.state.running
-        ) {
-            $Running = $true
-            break
+        if ($PodStatusProperty -and $PodStatusProperty.Value) {
+            $PodStatus = $PodStatusProperty.Value
+            $PhaseProperty = $PodStatus.PSObject.Properties['phase']
+            $ContainerStatusesProperty = $PodStatus.PSObject.Properties['containerStatuses']
+            $ContainerStatus = $null
+            $IsContainerRunning = $false
+
+            if ($ContainerStatusesProperty -and $ContainerStatusesProperty.Value) {
+                $ContainerStatus = @(
+                    $ContainerStatusesProperty.Value |
+                        Where-Object { $_.name -eq $Container }
+                ) | Select-Object -First 1
+            }
+
+            if ($ContainerStatus) {
+                $StateProperty = $ContainerStatus.PSObject.Properties['state']
+
+                if ($StateProperty -and $StateProperty.Value) {
+                    $RunningProperty = $StateProperty.Value.PSObject.Properties['running']
+                    $IsContainerRunning = [bool](
+                        $RunningProperty -and $RunningProperty.Value
+                    )
+                }
+            }
+
+            if (
+                $PhaseProperty -and
+                $PhaseProperty.Value -eq 'Running' -and
+                $IsContainerRunning
+            ) {
+                $Running = $true
+                break
+            }
         }
     }
 
