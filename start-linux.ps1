@@ -40,10 +40,13 @@ try {
     Invoke-Checked -Command 'docker' -Arguments @('info') -Description 'Docker Engine check'
 
     if ($Mode -ne 'Kubernetes') {
-        $sharedArgs = @('-Mode', $Mode, '-ClusterName', $ClusterName)
-        if ($SkipBuild) { $sharedArgs += '-SkipBuild' }
-        if ($SkipNetworkTests) { $sharedArgs += '-SkipNetworkTests' }
-        & $SharedStart @sharedArgs
+        $sharedParameters = @{
+            Mode = $Mode
+            ClusterName = $ClusterName
+        }
+        if ($SkipBuild) { $sharedParameters.SkipBuild = $true }
+        if ($SkipNetworkTests) { $sharedParameters.SkipNetworkTests = $true }
+        & $SharedStart @sharedParameters
         if (-not $?) { throw "Shared $Mode startup failed." }
         return
     }
@@ -66,10 +69,14 @@ try {
         Invoke-Checked -Command 'python3' -Arguments @('-m', 'pytest', '-q', 'tests') -Description 'Platform API tests'
     } finally { Pop-Location }
 
-    $startupArgs = @('-Mode', 'Kubernetes', '-ClusterName', $ClusterName, '-SkipNetworkTests')
-    if ($SkipBuild) { $startupArgs += '-SkipBuild' }
+    $startupParameters = @{
+        Mode = 'Kubernetes'
+        ClusterName = $ClusterName
+        SkipNetworkTests = $true
+    }
+    if ($SkipBuild) { $startupParameters.SkipBuild = $true }
     Write-Host "`n[INFO] Provisioning Kubernetes platform" -ForegroundColor Cyan
-    & $SharedStart @startupArgs
+    & $SharedStart @startupParameters
     if (-not $?) { throw 'Shared Kubernetes provisioning failed.' }
 
     $context = "kind-$ClusterName"
