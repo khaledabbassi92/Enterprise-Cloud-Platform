@@ -193,11 +193,14 @@ if (Test-Path -LiteralPath $credentialFile -PathType Leaf) {
 
 function Get-StoredCredentialValue {
     param(
-        [Parameter(Mandatory)]
         [object]$CredentialObject,
         [Parameter(Mandatory)]
         [string]$Name
     )
+
+    if ($null -eq $CredentialObject) {
+        return $null
+    }
 
     $value = $null
 
