@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string]$ProvisionerVersion = 'v0.0.30'
 )
@@ -26,8 +26,19 @@ $classes = $classesJson | ConvertFrom-Json
 
 foreach ($sc in $classes.items) {
     $name = $sc.metadata.name
-    $default = $sc.metadata.annotations.'storageclass.kubernetes.io/is-default-class'
-    if ($name -ne 'local-path' -and $default -eq 'true') {
+    $annotations = $sc.metadata.annotations
+    $defaultAnnotation = $null
+
+    # Kubernetes omits the annotations object/key when no annotations exist.
+    # Access it through PSObject.Properties to avoid strict-mode missing-member errors.
+    if ($null -ne $annotations) {
+        $annotationProperty = $annotations.PSObject.Properties['storageclass.kubernetes.io/is-default-class']
+        if ($null -ne $annotationProperty) {
+            $defaultAnnotation = $annotationProperty.Value
+        }
+    }
+
+    if ($name -ne 'local-path' -and $defaultAnnotation -eq 'true') {
         Write-Host "Removing default from $name"
         kubectl annotate storageclass $name storageclass.kubernetes.io/is-default-class=false --overwrite
         if ($LASTEXITCODE -ne 0) { throw "Failed updating StorageClass $name" }
