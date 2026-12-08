@@ -20,7 +20,7 @@ if (-not $openssl) {
     throw 'OpenSSL is required for local self-signed TLS generation. Git for Windows normally includes openssl.exe.'
 }
 
-$temp = Join-Path $env:TEMP ('enterprise-platform-tls-' + [guid]::NewGuid().ToString('N'))
+$temp = Join-Path ([System.IO.Path]::GetTempPath()) ('enterprise-platform-tls-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temp -Force | Out-Null
 $conf = Join-Path $temp 'openssl.cnf'
 $key = Join-Path $temp 'tls.key'
