@@ -75,7 +75,7 @@ Set-ExecutionPolicy -Scope Process Bypass -Force
 .\start.ps1
 ```
 
-On Linux (Debian/Ubuntu), install Docker Engine, Kind, kubectl, OpenSSL, PowerShell 7, Python 3 and pytest, then run from the repository root:
+On Linux (Debian/Ubuntu), install Docker Engine, Kind, kubectl, OpenSSL, PowerShell 7 and Python 3. Install the API and test dependencies with `python3 -m pip install -r platform/api/requirements.txt`, then run from the repository root:
 
 ```bash
 ./start-linux.sh
