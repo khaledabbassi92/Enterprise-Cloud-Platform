@@ -26,7 +26,9 @@ jobs:
         run: |
           python -m compileall -q app platform/api/app
           python -m pytest -q tests
-          python -m pytest -q platform/api/tests
+      - name: Run platform API tests
+        working-directory: platform/api
+        run: python -m pytest -q tests
       - name: Build API image
         run: docker build -t enterprise-platform-api:${{ github.sha }} platform/api
 
