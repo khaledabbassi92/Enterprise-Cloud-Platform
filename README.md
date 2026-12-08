@@ -1,6 +1,6 @@
 # Enterprise Cloud Platform
 
-A local Kubernetes platform focused on infrastructure security, secrets management, and controlled service communication. The primary deployment combines **kind, Calico, OpenBao, PostgreSQL, Redis, FastAPI, and an NGINX TLS gateway**, with native Bash lifecycle entrypoints for Linux and PowerShell lifecycle entrypoints for Windows. Linux and Windows both execute the full provisioning workflow. Linux adds an automated test and post-deployment verification stage.
+A local Kubernetes platform focused on infrastructure security, secrets management, and controlled service communication. The primary deployment combines **kind, Calico, OpenBao, PostgreSQL, Redis, FastAPI, and an NGINX TLS gateway**, with native PowerShell lifecycle entrypoints for Linux and Windows. Both platforms execute the full provisioning workflow; Linux additionally runs repository, API, network-policy, and post-deployment verification.
 
 The project is designed to run locally without an AWS account or cloud infrastructure costs. It is a development and learning environment, not a production-ready or compliance-certified platform.
 
@@ -10,7 +10,7 @@ The main profile is the Kubernetes security platform:
 
 ```mermaid
 flowchart TB
-    Operator[Operator workstation] --> Start[Linux start-linux.sh / Windows start-windows.ps1]
+    Operator[Operator workstation] --> Start[Linux start-linux.ps1 / Windows start-windows.ps1]
     Start --> Kind[kind cluster]
     Kind --> Calico[Calico CNI]
     Kind --> Storage[local-path persistent storage]
@@ -37,7 +37,7 @@ flowchart TB
 | PostgreSQL | Stores application data and user records |
 | Redis | Provides application caching |
 | OpenBao | Stores runtime application configuration and secrets; the API retrieves them through AppRole |
-| Bash + PowerShell 7 (Linux) / PowerShell 7 (Windows) | Coordinates full provisioning, verification, and controlled shutdown |
+| PowerShell 7 lifecycle automation (Linux and Windows) | Coordinates full provisioning, verification, and controlled shutdown |
 
 The platform uses namespace isolation for the **platform** and **secrets** workloads. NetworkPolicies apply default-deny rules and explicitly allow the communication paths required by the gateway, API, database, cache, DNS, and OpenBao.
 
@@ -58,7 +58,7 @@ The platform uses namespace isolation for the **platform** and **secrets** workl
 
 ### Prerequisites
 
-Linux uses Bash entrypoints that call the shared PowerShell 7 provisioning workflow. Windows uses the same PowerShell workflow directly.
+Linux and Windows use PowerShell 7 lifecycle entrypoints. Linux startup runs the repository and deployment verification pipeline directly from PowerShell.
 
 Install and make available in PATH:
 
@@ -75,8 +75,8 @@ On Debian, install Docker Engine using Docker's Debian installation instructions
 
 On Linux, run from the repository root:
 
-```bash
-./start-linux.sh
+```powershell
+./start-linux.ps1
 ```
 
 On Windows, run:
@@ -85,15 +85,15 @@ On Windows, run:
 ./start-windows.ps1
 ```
 
-Both entrypoints run the same full Kubernetes provisioning workflow: create or reuse the Kind cluster, install Calico before waiting for node readiness, configure local-path storage, deploy PostgreSQL and Redis, provision or recover OpenBao using existing recovery material, apply NetworkPolicies, build and deploy the API, configure gateway TLS, and run smoke tests. The Linux shell entrypoint then runs repository/API tests, NetworkPolicy enforcement checks, HTTPS readiness, and final cluster/storage checks. It does not delete or recreate an existing cluster or reinitialize an already initialized OpenBao instance.
+Both entrypoints run the same full Kubernetes provisioning workflow: create or reuse the Kind cluster, install Calico before waiting for node readiness, configure local-path storage, deploy PostgreSQL and Redis, provision or recover OpenBao using existing recovery material, apply NetworkPolicies, build and deploy the API, configure gateway TLS, and run smoke tests. The Linux PowerShell entrypoint then runs repository/API tests, NetworkPolicy enforcement checks, HTTPS readiness, and final cluster/storage checks. It does not delete or recreate an existing cluster or reinitialize an already initialized OpenBao instance.
 
 To skip the API image build on Linux:
 
-```bash
-SKIP_BUILD=1 ./start-linux.sh
+```powershell
+./start-linux.ps1 -SkipBuild
 ```
 
-On Windows, pass `-SkipBuild` or `-SkipNetworkTests` to `./start-windows.ps1`. On Linux, the full shell workflow always runs its separate NetworkPolicy verification stage.
+On Windows, pass `-SkipBuild` or `-SkipNetworkTests` to `./start-windows.ps1`. On Linux, the full PowerShell workflow runs its separate NetworkPolicy verification stage.
 
 On Windows, use `./start-windows.ps1 -SkipBuild` or `./start-windows.ps1 -SkipNetworkTests`.
 
@@ -128,11 +128,11 @@ Use the root lifecycle script:
 
 On Linux:
 
-```bash
-./shutdown-linux.sh
+```powershell
+./shutdown-linux.ps1
 ```
 
-The controlled shutdown scales down platform workloads and stops the Kind node containers while preserving the cluster and persistent-volume data. Resume with `./start-linux.sh` on Linux or `./start-windows.ps1` on Windows.
+The controlled shutdown scales down platform workloads and stops the Kind node containers while preserving the cluster and persistent-volume data. Resume with `./start-linux.ps1` on Linux or `./start-windows.ps1` on Windows.
 
 **Destructive operation:** deleting the kind cluster removes its local persistent data, including PostgreSQL and OpenBao data. Back up anything needed before deleting it.
 
@@ -208,10 +208,9 @@ scripts/
 evidence/
   security/              Network-policy verification evidence
   reports/               Generated report evidence
-start-linux.sh           Linux full deployment and verification entry point
-start-linux.ps1          Linux PowerShell lifecycle wrapper
-shutdown-linux.sh        Linux controlled-shutdown entry point
-shutdown-linux.ps1       Linux PowerShell shutdown wrapper
+start-linux.ps1           Linux full deployment and verification entry point
+shutdown-linux.ps1       Linux controlled-shutdown entry point
+
 start-windows.ps1        Windows deployment entry point
 shutdown-windows.ps1     Windows controlled-shutdown entry point
 ```
