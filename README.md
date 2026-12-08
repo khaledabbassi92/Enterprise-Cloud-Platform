@@ -1,6 +1,6 @@
 # Enterprise Cloud Platform
 
-A local Kubernetes platform focused on infrastructure security, secrets management, and controlled service communication. The primary deployment combines **kind, Calico, OpenBao, PostgreSQL, Redis, FastAPI, and an NGINX TLS gateway**, with native PowerShell lifecycle entrypoints for Linux and Windows. Both platforms execute the full provisioning workflow; Linux additionally runs repository, API, network-policy, and post-deployment verification.
+A local Kubernetes platform focused on infrastructure security, secrets management, and controlled service communication. The primary deployment combines **kind, Calico, OpenBao, PostgreSQL, Redis, FastAPI, and an NGINX TLS gateway**, with a native Bash startup/shutdown interface on Linux and PowerShell lifecycle scripts on Windows. Linux uses PowerShell 7 internally for shared provisioning components and runs repository, API, network-policy, and post-deployment verification.
 
 The project is designed to run locally without an AWS account or cloud infrastructure costs. It is a development and learning environment, not a production-ready or compliance-certified platform.
 
@@ -10,7 +10,7 @@ The main profile is the Kubernetes security platform:
 
 ```mermaid
 flowchart TB
-    Operator[Operator workstation] --> Start[Linux start-linux.ps1 / Windows start-windows.ps1]
+    Operator[Operator workstation] --> Start[Linux start-linux.sh / Windows start-windows.ps1]
     Start --> Kind[kind cluster]
     Kind --> Calico[Calico CNI]
     Kind --> Storage[local-path persistent storage]
@@ -37,7 +37,7 @@ flowchart TB
 | PostgreSQL | Stores application data and user records |
 | Redis | Provides application caching |
 | OpenBao | Stores runtime application configuration and secrets; the API retrieves them through AppRole |
-| PowerShell 7 lifecycle automation (Linux and Windows) | Coordinates full provisioning, verification, and controlled shutdown |
+| Bash + PowerShell 7 (Linux) / PowerShell 7 (Windows) | Coordinates full provisioning, verification, and controlled shutdown |
 
 The platform uses namespace isolation for the **platform** and **secrets** workloads. NetworkPolicies apply default-deny rules and explicitly allow the communication paths required by the gateway, API, database, cache, DNS, and OpenBao.
 
@@ -58,7 +58,7 @@ The platform uses namespace isolation for the **platform** and **secrets** workl
 
 ### Prerequisites
 
-Linux and Windows use PowerShell 7 lifecycle entrypoints. Linux startup runs the repository and deployment verification pipeline directly from PowerShell.
+Linux uses executable Bash entrypoints (`start-linux.sh` and `shutdown-linux.sh`) that call shared PowerShell 7 provisioning/shutdown components. Windows uses `start-windows.ps1` and `shutdown-windows.ps1`.
 
 Install and make available in PATH:
 
@@ -69,14 +69,14 @@ Install and make available in PATH:
 - OpenSSL
 - Python, pytest, and the project test dependencies for the Linux full-verification entrypoint; Terraform only for LocalStack mode
 
-On Debian, install Docker Engine using Docker's Debian installation instructions, then install PowerShell 7, kind, kubectl, OpenSSL, and Python. Create and activate a virtual environment, then install the API and test dependencies with `python3 -m venv .venv`, `source .venv/bin/activate`, and `python -m pip install -r platform/api/requirements.txt`. The API requirements file includes the test runner used by the Linux startup pipeline. Ensure your user can access the Docker socket (for example, through the `docker` group) and start a new login session after changing group membership.
+On Debian, install Docker Engine using Docker's Debian installation instructions, then install Bash, PowerShell 7, kind, kubectl, OpenSSL, and Python. Create and activate a virtual environment, then install the API and test dependencies with `python3 -m venv .venv`, `source .venv/bin/activate`, and `python -m pip install -r platform/api/requirements.txt`. The API requirements file includes the test runner used by the Linux startup pipeline. Ensure your user can access the Docker socket (for example, through the `docker` group) and start a new login session after changing group membership.
 
 ### Deploy the Kubernetes platform
 
 On Linux, run from the repository root:
 
 ```powershell
-./start-linux.ps1
+./start-linux.sh
 ```
 
 On Windows, run:
@@ -85,15 +85,15 @@ On Windows, run:
 ./start-windows.ps1
 ```
 
-Both entrypoints run the same full Kubernetes provisioning workflow: create or reuse the Kind cluster, install Calico before waiting for node readiness, configure local-path storage, deploy PostgreSQL and Redis, provision or recover OpenBao using existing recovery material, apply NetworkPolicies, build and deploy the API, configure gateway TLS, and run smoke tests. The Linux PowerShell entrypoint then runs repository/API tests, NetworkPolicy enforcement checks, HTTPS readiness, and final cluster/storage checks. It does not delete or recreate an existing cluster or reinitialize an already initialized OpenBao instance.
+Both entrypoints run the same full Kubernetes provisioning workflow: create or reuse the Kind cluster, install Calico before waiting for node readiness, configure local-path storage, deploy PostgreSQL and Redis, provision or recover OpenBao using existing recovery material, apply NetworkPolicies, build and deploy the API, configure gateway TLS, and run smoke tests. The Linux Bash entrypoint then runs repository/API tests, NetworkPolicy enforcement checks, HTTPS readiness, and final cluster/storage checks. It does not delete or recreate an existing cluster or reinitialize an already initialized OpenBao instance.
 
 To skip the API image build on Linux:
 
 ```powershell
-./start-linux.ps1 -SkipBuild
+SKIP_BUILD=1 ./start-linux.sh
 ```
 
-On Windows, pass `-SkipBuild` or `-SkipNetworkTests` to `./start-windows.ps1`. On Linux, the full PowerShell workflow runs its separate NetworkPolicy verification stage.
+On Windows, pass `-SkipBuild` or `-SkipNetworkTests` to `./start-windows.ps1`. On Linux, set `SKIP_NETWORK_TESTS=1` only when intentionally skipping live NetworkPolicy verification.
 
 On Windows, use `./start-windows.ps1 -SkipBuild` or `./start-windows.ps1 -SkipNetworkTests`.
 
@@ -129,10 +129,10 @@ Use the root lifecycle script:
 On Linux:
 
 ```powershell
-./shutdown-linux.ps1
+./shutdown-linux.sh
 ```
 
-The controlled shutdown scales down platform workloads and stops the Kind node containers while preserving the cluster and persistent-volume data. Resume with `./start-linux.ps1` on Linux or `./start-windows.ps1` on Windows.
+The controlled shutdown scales down platform workloads and stops the Kind node containers while preserving the cluster and persistent-volume data. Resume with `./start-linux.sh` on Linux or `./start-windows.ps1` on Windows.
 
 **Destructive operation:** deleting the kind cluster removes its local persistent data, including PostgreSQL and OpenBao data. Back up anything needed before deleting it.
 
@@ -208,8 +208,8 @@ scripts/
 evidence/
   security/              Network-policy verification evidence
   reports/               Generated report evidence
-start-linux.ps1           Linux full deployment and verification entry point
-shutdown-linux.ps1       Linux controlled-shutdown entry point
+start-linux.sh            Linux full deployment and verification entry point
+shutdown-linux.sh         Linux controlled-shutdown entry point
 
 start-windows.ps1        Windows deployment entry point
 shutdown-windows.ps1     Windows controlled-shutdown entry point
