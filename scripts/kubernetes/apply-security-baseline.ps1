@@ -175,13 +175,30 @@ else {
     [pscustomobject]@{}
 }
 
+function Get-StoredCredentialValue {
+    param(
+        [Parameter(Mandatory)]
+        [object]$CredentialObject,
+        [Parameter(Mandatory)]
+        [string]$Name
+    )
+
+    $property = $CredentialObject.PSObject.Properties[$Name]
+
+    if ($null -eq $property) {
+        return $null
+    }
+
+    return $property.Value
+}
+
 $dbPassword = Get-ExistingSecretValue `
     -Namespace 'platform' `
     -Name 'platform-secrets' `
     -Key 'POSTGRES_PASSWORD'
 
 if (-not $dbPassword) {
-    $dbPassword = $stored.postgres_password
+    $dbPassword = (Get-StoredCredentialValue -CredentialObject $stored -Name 'postgres_password')
 }
 
 if (-not $dbPassword) {
@@ -209,7 +226,7 @@ $redisPassword = Get-ExistingSecretValue `
     -Key 'REDIS_PASSWORD'
 
 if (-not $redisPassword) {
-    $redisPassword = $stored.redis_password
+    $redisPassword = (Get-StoredCredentialValue -CredentialObject $stored -Name 'redis_password')
 }
 
 if (-not $redisPassword) {
@@ -222,7 +239,7 @@ $jwtSecret = Get-ExistingSecretValue `
     -Key 'JWT_SECRET'
 
 if (-not $jwtSecret) {
-    $jwtSecret = $stored.jwt_secret
+    $jwtSecret = (Get-StoredCredentialValue -CredentialObject $stored -Name 'jwt_secret')
 }
 
 if (-not $jwtSecret) {
@@ -235,7 +252,7 @@ $bootstrapAdminPassword = Get-ExistingSecretValue `
     -Key 'BOOTSTRAP_ADMIN_PASSWORD'
 
 if (-not $bootstrapAdminPassword) {
-    $bootstrapAdminPassword = $stored.bootstrap_admin_password
+    $bootstrapAdminPassword = (Get-StoredCredentialValue -CredentialObject $stored -Name 'bootstrap_admin_password')
 }
 
 if (-not $bootstrapAdminPassword) {
