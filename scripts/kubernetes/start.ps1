@@ -81,8 +81,27 @@ try {
         }
     }
 
-    # Do not wait for node readiness here: this cluster disables kindnet.
-    # Calico must be installed by the security baseline before nodes can become Ready.
+    # Wait for the Kubernetes API only. Nodes cannot become Ready until
+    # Calico is installed because the Kind profile disables the default CNI.
+    if ($ExistingNodes.Count -gt 0) {
+        Write-Step "Waiting for the existing Kubernetes API to recover"
+        $ApiReady = $false
+
+        for ($Attempt = 0; $Attempt -lt 60; $Attempt++) {
+            & kubectl --context "kind-$ClusterName" cluster-info 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                $ApiReady = $true
+                break
+            }
+            Start-Sleep -Seconds 2
+        }
+
+        if (-not $ApiReady) {
+            throw "The existing Kubernetes API did not recover within 120 seconds."
+        }
+    }
+
+    # Do not wait for node readiness here: Calico must be installed first.
 
     # 2. Create or reuse Kubernetes cluster.
     Write-Step "Creating or reusing Kubernetes cluster"
