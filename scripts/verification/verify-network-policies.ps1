@@ -145,7 +145,7 @@ function New-ProbePod {
         }
     }
 
-    $tempFile = Join-Path $env:TEMP (
+    $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) (
         "np-probe-" + [guid]::NewGuid().ToString("N") + ".json"
     )
 
