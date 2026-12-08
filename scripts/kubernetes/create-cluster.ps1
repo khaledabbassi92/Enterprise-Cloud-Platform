@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-$Config = Join-Path $Root "kubernetes\config\kind-config.yaml"
+$Config = Join-Path $Root "kubernetes/config/kind-config.yaml"
 
 try {
     Write-Host "`n[1/4] Checking existing clusters..." -ForegroundColor Cyan
