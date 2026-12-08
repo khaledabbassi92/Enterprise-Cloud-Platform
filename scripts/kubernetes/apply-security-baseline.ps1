@@ -142,11 +142,11 @@ if ($context -ne "kind-$ClusterName") {
 
 Write-Host '[1/9] Installing Calico and persistent local storage...' -ForegroundColor Cyan
 
-Invoke-ScriptChecked '.\scripts\kubernetes\install-calico.ps1' @{
+Invoke-ScriptChecked './scripts\kubernetes\install-calico.ps1' @{
     ClusterName = $ClusterName
 }
 
-Invoke-ScriptChecked '.\scripts\kubernetes\install-local-path.ps1'
+Invoke-ScriptChecked './scripts\kubernetes\install-local-path.ps1'
 
 # --------------------------------------------------
 # 2. Namespaces and service account
@@ -154,8 +154,8 @@ Invoke-ScriptChecked '.\scripts\kubernetes\install-local-path.ps1'
 
 Write-Host '[2/9] Applying namespaces and service account...' -ForegroundColor Cyan
 
-Invoke-KubectlChecked apply -f .\security\namespaces.yaml
-Invoke-KubectlChecked apply -f .\security\rbac\platform-api.yaml
+Invoke-KubectlChecked apply -f ./security\namespaces.yaml
+Invoke-KubectlChecked apply -f ./security\rbac\platform-api.yaml
 
 # --------------------------------------------------
 # 3. Create or reuse credentials
@@ -313,8 +313,8 @@ Write-Host 'Application and API staging credentials verified.' -ForegroundColor 
 
 Write-Host '[4/9] Deploying PostgreSQL and Redis...' -ForegroundColor Cyan
 
-Invoke-KubectlChecked apply -f .\platform\postgresql\
-Invoke-KubectlChecked apply -f .\platform\redis\
+Invoke-KubectlChecked apply -f ./platform\postgresql\
+Invoke-KubectlChecked apply -f ./platform\redis\
 
 Write-Host 'Waiting for PostgreSQL...' -ForegroundColor Yellow
 
@@ -332,7 +332,7 @@ Invoke-KubectlChecked rollout status deployment/redis `
 
 Write-Host '[5/9] Provisioning OpenBao...' -ForegroundColor Cyan
 
-Invoke-ScriptChecked '.\scripts\kubernetes\provision-openbao.ps1'
+Invoke-ScriptChecked './scripts\kubernetes\provision-openbao.ps1'
 
 # --------------------------------------------------
 # 6. NetworkPolicies
@@ -340,7 +340,7 @@ Invoke-ScriptChecked '.\scripts\kubernetes\provision-openbao.ps1'
 
 Write-Host '[6/9] Applying NetworkPolicies...' -ForegroundColor Cyan
 
-Invoke-KubectlChecked apply -f .\security\networkpolicies.yaml
+Invoke-KubectlChecked apply -f ./security\networkpolicies.yaml
 
 # --------------------------------------------------
 # 7. Platform API
@@ -352,8 +352,8 @@ if (-not $SkipBuild) {
 
     & docker build `
         -t platform-api:local `
-        -f .\platform\api\Dockerfile `
-        .\platform\api
+        -f ./platform\api\Dockerfile `
+        ./platform\api
 
     if ($LASTEXITCODE -ne 0) {
         throw 'API image build failed.'
@@ -366,7 +366,7 @@ if (-not $SkipBuild) {
     }
 }
 
-Invoke-KubectlChecked apply -f .\platform\api\api-deployment.yaml
+Invoke-KubectlChecked apply -f ./platform\api\api-deployment.yaml
 
 Invoke-KubectlChecked rollout status deployment/platform-api `
     -n platform --timeout=180s
@@ -377,9 +377,9 @@ Invoke-KubectlChecked rollout status deployment/platform-api `
 
 Write-Host '[8/9] Enabling gateway TLS...' -ForegroundColor Cyan
 
-Invoke-ScriptChecked '.\scripts\kubernetes\enable-gateway-tls.ps1'
+Invoke-ScriptChecked './scripts\kubernetes\enable-gateway-tls.ps1'
 
-Invoke-KubectlChecked apply -f .\platform\gateway\
+Invoke-KubectlChecked apply -f ./platform\gateway\
 
 Invoke-KubectlChecked rollout status deployment/platform-gateway `
     -n platform --timeout=120s
@@ -390,14 +390,14 @@ Invoke-KubectlChecked rollout status deployment/platform-gateway `
 
 Write-Host '[9/9] Running smoke tests...' -ForegroundColor Cyan
 
-Invoke-ScriptChecked '.\scripts\verification\test-openbao.ps1'
+Invoke-ScriptChecked './scripts\verification\test-openbao.ps1'
 
 if (-not $SkipNetworkTests) {
-    Invoke-ScriptChecked '.\scripts\verification\verify-network-policies.ps1'
+    Invoke-ScriptChecked './scripts\verification\verify-network-policies.ps1'
 }
 
 Write-Host ''
 Write-Host 'Security baseline deployment finished.' -ForegroundColor Green
 Write-Host "Credentials file : $credentialFile"
 Write-Host "OpenBao init file: $(Join-Path $credentialDir 'openbao-init.json')"
-Write-Host 'Run .\scripts\verification\verify-security.ps1 for a full check.'
+Write-Host 'Run ./scripts\verification\verify-security.ps1 for a full check.'
