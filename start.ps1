@@ -24,7 +24,7 @@ function Test-RequiredCommand {
 function Test-DockerEngine {
     & docker info --format '{{.ServerVersion}}' 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) {
-        throw 'Docker is installed but the Docker engine is unavailable. Start Docker Desktop and retry.'
+        throw 'Docker is installed but the Docker engine is unavailable. Start the Docker Engine service and retry.'
     }
 
 }
