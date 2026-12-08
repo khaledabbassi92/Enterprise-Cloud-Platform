@@ -53,9 +53,18 @@ function Stop-KubernetesPlatform {
                 }
             }
 
-            & kubectl --context "kind-$Name" wait --for=delete pod --all -n $namespace --timeout=120s
+            $pods = @(
+                & kubectl --context "kind-$Name" get pods -n $namespace -o name 2>$null
+            )
             if ($LASTEXITCODE -ne 0) {
-                throw "Workloads in namespace '$namespace' did not terminate cleanly."
+                throw "Could not inspect pods in namespace '$namespace'."
+            }
+
+            if ($pods.Count -gt 0) {
+                & kubectl --context "kind-$Name" wait --for=delete pod --all -n $namespace --timeout=120s
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Workloads in namespace '$namespace' did not terminate cleanly."
+                }
             }
         }
     }
@@ -96,7 +105,7 @@ try {
 
     & docker info --format '{{.ServerVersion}}' 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) {
-        throw 'Docker engine is unavailable. Start Docker Desktop and retry.'
+        throw 'Docker engine is unavailable. Start the Docker Engine service and retry.'
     }
 
     if ($Mode -in @('Kubernetes', 'All')) {
