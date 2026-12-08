@@ -21,6 +21,6 @@ if (-not (Test-Path -LiteralPath $EntryPoint -PathType Leaf)) {
 
 Write-Host 'ENTERPRISE CLOUD PLATFORM - LINUX START' -ForegroundColor Cyan
 & $EntryPoint @PSBoundParameters
-if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) {
+if (-not $?) {
     throw "Platform startup failed with exit code $LASTEXITCODE."
 }
