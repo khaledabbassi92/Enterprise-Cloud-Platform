@@ -274,7 +274,7 @@ Write-Host '[1/6] Applying namespaces...' -ForegroundColor Cyan
 Invoke-Kubectl @(
     'apply',
     '-f',
-    '.\security\namespaces.yaml'
+    './security\namespaces.yaml'
 )
 
 # ------------------------------------------------------------
@@ -365,7 +365,7 @@ Write-Host '[3/6] Applying OpenBao StatefulSet and Service...' `
 Invoke-Kubectl @(
     'apply',
     '-f',
-    '.\security\openbao\openbao.yaml'
+    './security\openbao\openbao.yaml'
 )
 
 if ($RotateTlsCertificate) {
@@ -545,7 +545,7 @@ if (-not $Mounts.PSObject.Properties['secret/']) {
 
 # Install the API policy.
 
-$PolicyFile = '.\security\policies\platform-api.hcl'
+$PolicyFile = './security\policies\platform-api.hcl'
 
 if (-not (Test-Path $PolicyFile)) {
     throw "Policy file not found: $PolicyFile"
