@@ -1,5 +1,6 @@
 # Enterprise Cloud Platform
 
+
 A local Kubernetes platform focused on infrastructure security, secrets management, and controlled service communication. The primary deployment combines **kind, Calico, OpenBao, PostgreSQL, Redis, FastAPI, and an NGINX TLS gateway**, with a native Bash startup/shutdown interface on Linux and PowerShell lifecycle scripts on Windows. Linux uses PowerShell 7 internally for shared provisioning components and runs repository, API, network-policy, and post-deployment verification.
 
 The project is designed to run locally without an AWS account or cloud infrastructure costs. It is a development and learning environment, not a production-ready or compliance-certified platform.
