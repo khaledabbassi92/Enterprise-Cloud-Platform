@@ -4,60 +4,47 @@ param(
     [string]$Mode = 'Kubernetes',
     [string]$ClusterName = 'enterprise-platform',
     [switch]$SkipBuild,
-    [switch]$SkipNetworkTests
+    [switch]$SkipNetworkTests,
+    [switch]$RunTests
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
 
 $Root = $PSScriptRoot
-Import-Module (Join-Path $Root 'scripts/lib/Platform.Common.psm1') -Force
+$PythonCmd = Get-Command python -ErrorAction SilentlyContinue
+$PythonExe = $null
+$PythonPrefix = @()
 
-function Test-DockerCompose {
-    & docker compose version | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw 'Docker Compose v2 is required for LocalStack mode. Install or enable the Docker Compose plugin.'
+if ($PythonCmd) {
+    $PythonExe = $PythonCmd.Source
+} else {
+    $PyLauncher = Get-Command py -ErrorAction SilentlyContinue
+    if ($PyLauncher) {
+        $PythonExe = $PyLauncher.Source
+        $PythonPrefix = @('-3')
+    } else {
+        throw 'Python 3 is required to run the platform orchestrator.'
     }
 }
 
-Push-Location -LiteralPath $Root
-try {
-    Write-Host 'ENTERPRISE CLOUD PLATFORM - START' -ForegroundColor Cyan
-    Write-Host "Mode: $Mode" -ForegroundColor Gray
-
-    Test-RequiredCommand -Name 'docker'
-    Test-DockerEngine
-
-    if ($Mode -in @('LocalStack', 'All')) {
-        Test-DockerCompose
-        Test-RequiredCommand -Name 'python'
-        Test-RequiredCommand -Name 'terraform'
-    }
-
-    if ($Mode -in @('Kubernetes', 'All')) {
-        Test-RequiredCommand -Name 'kind'
-        Test-RequiredCommand -Name 'kubectl'
-        Test-RequiredCommand -Name 'openssl'
-    }
-
-    if ($Mode -in @('LocalStack', 'All')) {
-        Invoke-PlatformScript -Path (Join-Path $Root 'scripts/localstack/start.ps1')
-    }
-
-    if ($Mode -in @('Kubernetes', 'All')) {
-        $arguments = @{ ClusterName = $ClusterName }
-        if ($SkipBuild) { $arguments.SkipBuild = $true }
-        if ($SkipNetworkTests) { $arguments.SkipNetworkTests = $true }
-        Invoke-PlatformScript -Path (Join-Path $Root 'scripts/kubernetes/start.ps1') -Arguments $arguments
-    }
-
-    Write-Host "`nEnterprise Cloud Platform startup completed successfully." -ForegroundColor Green
+$env:PYTHONPATH = if ($env:PYTHONPATH) {
+    "$(Join-Path $Root 'scripts');$($env:PYTHONPATH)"
+} else {
+    Join-Path $Root 'scripts'
 }
-catch {
-    Write-Error "START FAILED: $($_.Exception.Message)"
-    throw
-}
-finally {
-    Pop-Location
+
+$ArgsList = $PythonPrefix + @(
+    '-m', 'platform_ctl',
+    'start',
+    '--mode', $Mode.ToLowerInvariant(),
+    '--cluster-name', $ClusterName
+)
+if ($SkipBuild) { $ArgsList += '--skip-build' }
+if ($SkipNetworkTests) { $ArgsList += '--skip-network-tests' }
+if ($RunTests) { $ArgsList += '--run-tests' }
+
+& $PythonExe @ArgsList
+if ($LASTEXITCODE -ne 0) {
+    throw "Platform startup failed with exit code $LASTEXITCODE."
 }
