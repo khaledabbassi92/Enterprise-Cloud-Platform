@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Canonical platform security baseline referenced in-place to avoid duplicating YAML.
+resources:
+  - ../../security/namespaces.yaml
+  - ../../security/rbac/platform-api.yaml
+  - ../../security/openbao/openbao.yaml
+  - ../../security/networkpolicies.yaml
+  - ../../platform/postgresql/postgres.yaml
+  - ../../platform/redis/redis.yaml
+  - ../../platform/api/api-deployment.yaml
+  - ../../platform/gateway/gateway.yaml

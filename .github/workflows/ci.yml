@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: platform/api/requirements.txt
+      - name: Install API and test dependencies
+        run: python -m pip install -r platform/api/requirements-dev.txt
+      - name: Compile and test repository
+        run: |
+          python -m compileall -q app platform/api/app
+          python -m pytest -q tests
+      - name: Run platform API tests
+        working-directory: platform/api
+        run: python -m pytest -q tests
+
+  powershell:
+    name: PowerShell lifecycle syntax
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse PowerShell lifecycle scripts
+        shell: pwsh
+        run: |
+          $files = @(
+            "scripts/lib/Platform.Common.psm1",
+            "start-windows.ps1",
+            "shutdown-windows.ps1",
+            "scripts/kubernetes/start.ps1",
+            "scripts/kubernetes/apply-security-baseline.ps1",
+            "scripts/kubernetes/provision-openbao.ps1",
+            "scripts/kubernetes/install-calico.ps1",
+            "scripts/kubernetes/install-local-path.ps1",
+            "scripts/verification/test-openbao.ps1",
+            "scripts/verification/verify-network-policies.ps1",
+            "scripts/localstack/start.ps1",
+            "scripts/localstack/shutdown.ps1"
+          )
+          $parseFailures = @()
+          foreach ($relativePath in $files) {
+            $path = Join-Path $env:GITHUB_WORKSPACE $relativePath
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+              $parseFailures += "Missing lifecycle script: $relativePath"
+              continue
+            }
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors) | Out-Null
+            foreach ($parseError in $errors) {
+              $parseFailures += "$relativePath : $($parseError.Message) (line $($parseError.Extent.StartLineNumber))"
+            }
+          }
+          if ($parseFailures.Count -gt 0) {
+            $parseFailures | ForEach-Object { Write-Error $_ }
+            exit 1
+          }
+          Write-Host "All Windows, Kubernetes, OpenBao, and LocalStack scripts parsed successfully."
+
+  kubernetes-e2e:
+    name: Full Linux Kubernetes deployment
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [python, powershell]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: platform/api/requirements.txt
+      - name: Install API and test dependencies
+        run: python -m pip install -r platform/api/requirements-dev.txt
+      - name: Verify PowerShell 7
+        run: pwsh -NoLogo -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: v1.37.0
+      - name: Install kind
+        run: |
+          curl -fsSLo kind https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64
+          chmod +x kind
+          sudo mv kind /usr/local/bin/kind
+          kind version
+      - name: Verify Docker
+        run: docker info
+      - name: Run the complete Linux Bash startup pipeline
+        env:
+          CLUSTER_NAME: enterprise-platform-ci
+        run: ./start-linux.sh
+
+  terraform:
+    name: Terraform validation
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infrastructure/terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate

@@ -1,0 +1,12 @@
+fastapi==0.163.1
+uvicorn[standard]==0.40.0
+psycopg[binary]==3.3.2
+psycopg-pool>=3.2,<4.0
+redis==7.1.0
+PyJWT==2.15.0
+argon2-cffi==25.1.0
+starlette==1.7.0
+prometheus-client==0.23.1
+hvac==2.3.0
+pydantic-settings>=2.6,<3.0
+boto3>=1.35,<2.0

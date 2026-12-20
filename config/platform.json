@@ -1,0 +1,43 @@
+{
+  "clusterName": "enterprise-platform",
+  "credentialDirName": ".enterprise-platform",
+  "namespaces": {
+    "platform": "platform",
+    "secrets": "secrets"
+  },
+  "services": {
+    "gateway": {
+      "name": "platform-gateway",
+      "httpPort": 8080,
+      "httpsPort": 8443,
+      "httpNodePort": 30080,
+      "httpsNodePort": 30443
+    },
+    "api": {
+      "name": "platform-api",
+      "port": 8000,
+      "image": "platform-api:local"
+    },
+    "postgres": {
+      "name": "postgres",
+      "port": 5432,
+      "db": "platform",
+      "user": "platform"
+    },
+    "redis": {
+      "name": "redis",
+      "port": 6379
+    },
+    "openbao": {
+      "name": "openbao",
+      "pod": "openbao-0",
+      "container": "openbao",
+      "port": 8200,
+      "kvMount": "secret",
+      "runtimeSecretPath": "platform/runtime",
+      "approleName": "platform-api",
+      "approlePolicy": "platform-api",
+      "secretIdTtl": "720h"
+    }
+  }
+}

@@ -1,0 +1,62 @@
+name: Security Scanning
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-scan:
+    name: Python dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip pip-audit
+      - run: pip-audit -r platform/api/requirements.txt
+
+  infrastructure-scan:
+    name: Infrastructure security posture (advisory)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: .
+          framework: kubernetes,terraform,dockerfile
+          quiet: false
+          # Existing infrastructure findings remain visible in the logs.
+          # Keep this scan advisory until the current baseline is remediated;
+          # dependency and filesystem vulnerability audits remain blocking.
+          soft_fail: true
+
+  filesystem-scan:
+    name: Repository vulnerability scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true
+
+  network-policy-model:
+    name: NetworkPolicy selector and flow model
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip PyYAML
+      - name: Check allowed and denied flow matrix
+        run: python scripts/verification/check-netpol-model.py

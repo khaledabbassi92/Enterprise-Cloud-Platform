@@ -1,0 +1,33 @@
+# Secrets and local environment
+.env
+*.pem
+*.key
+keys.txt
+.enterprise-platform/
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfplan
+
+# Local tooling
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local platform recovery material and generated credentials
+openbao-init.json
+platform-credentials.json
+*.crt
+*.p12

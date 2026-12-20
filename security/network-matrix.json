@@ -1,0 +1,220 @@
+{
+  "namespaces": {
+    "platform": {
+      "kubernetes.io/metadata.name": "platform"
+    },
+    "secrets": {
+      "kubernetes.io/metadata.name": "secrets"
+    },
+    "default": {
+      "kubernetes.io/metadata.name": "default"
+    },
+    "kube-system": {
+      "kubernetes.io/metadata.name": "kube-system"
+    }
+  },
+  "pods": {
+    "gateway": {
+      "namespace": "platform",
+      "labels": {
+        "app": "platform-gateway"
+      }
+    },
+    "api": {
+      "namespace": "platform",
+      "labels": {
+        "app": "platform-api"
+      }
+    },
+    "postgres": {
+      "namespace": "platform",
+      "labels": {
+        "app": "postgres"
+      }
+    },
+    "redis": {
+      "namespace": "platform",
+      "labels": {
+        "app": "redis"
+      }
+    },
+    "platform-test": {
+      "namespace": "platform",
+      "labels": {
+        "run": "np-test-platform"
+      }
+    },
+    "openbao": {
+      "namespace": "secrets",
+      "labels": {
+        "app": "openbao"
+      }
+    },
+    "default-test": {
+      "namespace": "default",
+      "labels": {
+        "run": "np-test-default"
+      }
+    },
+    "coredns": {
+      "namespace": "kube-system",
+      "labels": {
+        "k8s-app": "kube-dns"
+      }
+    }
+  },
+  "flows": [
+    {
+      "name": "gateway -> API",
+      "source": "gateway",
+      "destination": "api",
+      "port": 8000,
+      "protocol": "TCP",
+      "expect": "allow"
+    },
+    {
+      "name": "API -> PostgreSQL",
+      "source": "api",
+      "destination": "postgres",
+      "port": 5432,
+      "protocol": "TCP",
+      "expect": "allow"
+    },
+    {
+      "name": "API -> Redis",
+      "source": "api",
+      "destination": "redis",
+      "port": 6379,
+      "protocol": "TCP",
+      "expect": "allow"
+    },
+    {
+      "name": "API -> OpenBao",
+      "source": "api",
+      "destination": "openbao",
+      "port": 8200,
+      "protocol": "TCP",
+      "expect": "allow"
+    },
+    {
+      "name": "API -> DNS",
+      "source": "api",
+      "destination": "coredns",
+      "port": 53,
+      "protocol": "UDP",
+      "expect": "allow"
+    },
+    {
+      "name": "Gateway -> DNS",
+      "source": "gateway",
+      "destination": "coredns",
+      "port": 53,
+      "protocol": "UDP",
+      "expect": "allow"
+    },
+    {
+      "name": "PostgreSQL -> DNS",
+      "source": "postgres",
+      "destination": "coredns",
+      "port": 53,
+      "protocol": "UDP",
+      "expect": "allow"
+    },
+    {
+      "name": "Untrusted platform -> API",
+      "source": "platform-test",
+      "destination": "api",
+      "port": 8000,
+      "protocol": "TCP",
+      "expect": "deny"
+    },
+    {
+      "name": "Untrusted platform -> PostgreSQL",
+      "source": "platform-test",
+      "destination": "postgres",
+      "port": 5432,
+      "protocol": "TCP",
+      "expect": "deny"
+    },
+    {
+      "name": "Untrusted platform -> Redis",
+      "source": "platform-test",
+      "destination": "redis",
+      "port": 6379,
+      "protocol": "TCP",
+      "expect": "deny"
+    },
+    {
+      "name": "Untrusted platform -> OpenBao",
+      "source": "platform-test",
+      "destination": "openbao",
+      "port": 8200,
+      "protocol": "TCP",
+      "expect": "deny"
+    },
+    {
+      "name": "Default -> API",
+      "source": "default-test",
+      "destination": "api",
+      "port": 8000,
+      "protocol": "TCP",
+      "expect": "deny"
+    },
+    {
+      "name": "Default -> PostgreSQL",
+      "source": "default-test",
+      "destination": "postgres",
+      "port": 5432,
+      "protocol": "TCP",
+      "expect": "deny"
+    },
+    {
+      "name": "Default -> Redis",
+      "source": "default-test",
+      "destination": "redis",
+      "port": 6379,
+      "protocol": "TCP",
+      "expect": "deny"
+    },
+    {
+      "name": "Default -> OpenBao",
+      "source": "default-test",
+      "destination": "openbao",
+      "port": 8200,
+      "protocol": "TCP",
+      "expect": "deny"
+    },
+    {
+      "name": "Gateway -> PostgreSQL",
+      "source": "gateway",
+      "destination": "postgres",
+      "port": 5432,
+      "protocol": "TCP",
+      "expect": "deny"
+    },
+    {
+      "name": "PostgreSQL -> API",
+      "source": "postgres",
+      "destination": "api",
+      "port": 8000,
+      "protocol": "TCP",
+      "expect": "deny"
+    },
+    {
+      "name": "API -> Gateway",
+      "source": "api",
+      "destination": "gateway",
+      "port": 8443,
+      "protocol": "TCP",
+      "expect": "deny"
+    },
+    {
+      "name": "Untrusted platform -> gateway",
+      "source": "platform-test",
+      "destination": "gateway",
+      "port": 8443,
+      "protocol": "TCP",
+      "expect": "deny"
+    }
+  ]
+}
