@@ -13,7 +13,7 @@ SCRIPTS_DIR = str(REPO_ROOT / "scripts")
 if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
-from platform_ctl import cli, cluster, config, credentials, runner  # noqa: E402
+from platform_ctl import cli, cluster, config, credentials, localstack, netpol, runner  # noqa: E402
 
 
 class PlatformConfigTests(unittest.TestCase):
@@ -114,6 +114,66 @@ class CliParserTests(unittest.TestCase):
         code = cli.main(["--repo-root", str(REPO_ROOT), "validate"])
         self.assertEqual(code, 0)
 
+
+
+class ApiPackageIntegrityTests(unittest.TestCase):
+    def test_no_api_package_shadows_sibling_module(self):
+        api_app = REPO_ROOT / "platform/api/app"
+        shadowed = []
+        for entry in api_app.iterdir():
+            if entry.is_dir() and entry.name != "__pycache__":
+                sibling = api_app / f"{entry.name}.py"
+                if sibling.exists():
+                    shadowed.append(sibling.name)
+        self.assertEqual(shadowed, [], f"Package shadows sibling module(s): {shadowed}")
+
+    def test_audit_package_exports_expected_api(self):
+        init_src = (REPO_ROOT / "platform/api/app/audit/__init__.py").read_text(encoding="utf-8")
+        for symbol in ("record_security_event", "initialize_audit_table", "sanitize_details"):
+            self.assertIn(symbol, init_src)
+
+
+class NetpolAndLocalStackTests(unittest.TestCase):
+    def test_classify_tcp_result(self):
+        self.assertEqual(netpol.classify_tcp_result(0, "succeeded!")[0], "allow")
+        self.assertEqual(netpol.classify_tcp_result(1, "nc: connect timed out")[0], "deny")
+        self.assertEqual(netpol.classify_tcp_result(1, "Connection refused")[0], "reject")
+        self.assertEqual(netpol.classify_tcp_result(1, "bad address")[0], "unknown")
+
+    def test_build_ephemeral_probe_pod_is_hardened(self):
+        pod = netpol.build_ephemeral_probe_pod("platform", "np-test-api", {"app": "platform-api"})
+        self.assertFalse(pod["spec"]["automountServiceAccountToken"])
+        self.assertTrue(pod["spec"]["securityContext"]["runAsNonRoot"])
+        self.assertEqual(pod["spec"]["containers"][0]["readinessProbe"]["exec"]["command"], ["sh", "-c", "exit 1"])
+
+    def test_write_evidence_report_sanitizes_pipes_and_newlines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "report.md"
+            netpol.write_evidence_report(
+                out,
+                [netpol.ProbeResult("A | B", "deny", "deny", "PASS", "line1\nline2|x")],
+            )
+            content = out.read_text(encoding="utf-8")
+            self.assertIn("Summary: 1 PASS, 0 FAIL, 0 INCONCLUSIVE/ERROR", content)
+            self.assertIn("A B", content)
+            self.assertIn("line1 line2 x", content)
+
+    def test_no_pwsh_calls_remain_in_platform_ctl(self):
+        for py_file in (REPO_ROOT / "scripts/platform_ctl").glob("*.py"):
+            self.assertNotIn('"pwsh"', py_file.read_text(encoding="utf-8"), py_file.name)
+
+    def test_validate_foundation_checks_required_tf_outputs(self):
+        cfg = config.load_platform_config(REPO_ROOT)
+        fake_outputs = json.dumps(
+            {
+                "s3_bucket_name": {"value": "bkt"},
+                "sqs_queue_url": {"value": "http://localhost/q"},
+                "dynamodb_table_name": {"value": "tbl"},
+            }
+        )
+        with mock.patch.object(localstack, "wait_for_localstack", return_value={"services": {}}),              mock.patch.object(localstack, "run_command", return_value=runner.CommandResult((), 0, fake_outputs, "")):
+            resolved = localstack.validate_foundation(cfg)
+            self.assertEqual(resolved["s3_bucket_name"], "bkt")
 
 if __name__ == "__main__":
     unittest.main()

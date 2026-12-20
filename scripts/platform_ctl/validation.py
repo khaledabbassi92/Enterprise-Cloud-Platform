@@ -6,7 +6,7 @@ import sys
 
 from .config import PlatformConfig, validate_network_matrix
 from .cluster import verify_kind_config_disables_default_cni
-from .runner import PlatformError, run_command
+from .runner import run_command
 
 logger = logging.getLogger("platform_ctl.validation")
 
@@ -57,13 +57,7 @@ def run_terraform_validation(cfg: PlatformConfig) -> None:
 
 
 def run_live_network_policy_tests(cfg: PlatformConfig) -> None:
-    """Run live NetworkPolicy enforcement checks using the existing verifier script."""
-    script = cfg.repo_root / "scripts/verification/verify-network-policies.ps1"
-    if not script.is_file():
-        raise PlatformError(f"NetworkPolicy verifier not found: {script}")
-    run_command(
-        ["pwsh", "-NoLogo", "-NoProfile", "-File", str(script)],
-        cwd=cfg.repo_root,
-        capture=False,
-        description="live NetworkPolicy verification",
-    )
+    """Run live NetworkPolicy enforcement checks using the native Python verifier."""
+    from .netpol import verify_network_policies
+
+    verify_network_policies(cfg)

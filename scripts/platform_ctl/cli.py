@@ -9,6 +9,7 @@ from pathlib import Path
 
 from .config import load_platform_config
 from .health import print_cluster_summary
+from .localstack import validate_foundation
 from .openbao import smoke_test_openbao
 from .orchestrator import (
     check_prerequisites,
@@ -61,6 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("test-openbao", help="Run OpenBao AppRole and RBAC smoke test")
     sub.add_parser("verify-netpol", help="Run live NetworkPolicy enforcement checks")
+    sub.add_parser("validate-localstack", help="Check LocalStack health and Terraform outputs")
 
     return parser
 
@@ -98,6 +100,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             smoke_test_openbao(cfg)
         elif args.command == "verify-netpol":
             run_live_network_policy_tests(cfg)
+        elif args.command == "validate-localstack":
+            validate_foundation(cfg)
         return 0
     except PlatformError as exc:
         logger.error("%s", exc)

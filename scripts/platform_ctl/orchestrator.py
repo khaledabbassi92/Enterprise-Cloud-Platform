@@ -27,8 +27,9 @@ from .health import (
     verify_pvcs_bound,
     verify_workloads_ready,
 )
+from .localstack import start_localstack_profile, stop_localstack_profile
 from .openbao import provision_openbao, smoke_test_openbao
-from .runner import check_docker_compose, check_docker_engine, require_commands, run_command
+from .runner import check_docker_compose, check_docker_engine, require_commands
 from .validation import (
     run_config_validation,
     run_live_network_policy_tests,
@@ -53,24 +54,13 @@ def check_prerequisites(cfg: PlatformConfig, mode: str) -> None:
 
 
 def start_localstack(cfg: PlatformConfig) -> None:
-    """Delegate LocalStack provisioning to the existing Terraform-backed script."""
-    script = cfg.repo_root / "scripts/localstack/start.ps1"
-    run_command(
-        ["pwsh", "-NoLogo", "-NoProfile", "-File", str(script)],
-        cwd=cfg.repo_root,
-        capture=False,
-        description="start LocalStack profile",
-    )
+    """Start LocalStack via Docker Compose and provision resources with Terraform."""
+    start_localstack_profile(cfg)
 
 
 def stop_localstack(cfg: PlatformConfig) -> None:
-    script = cfg.repo_root / "scripts/localstack/shutdown.ps1"
-    run_command(
-        ["pwsh", "-NoLogo", "-NoProfile", "-File", str(script)],
-        cwd=cfg.repo_root,
-        capture=False,
-        description="stop LocalStack profile",
-    )
+    """Stop LocalStack Docker Compose services."""
+    stop_localstack_profile(cfg)
 
 
 def start_kubernetes(
